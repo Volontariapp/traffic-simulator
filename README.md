@@ -1,208 +1,275 @@
-# Traffic Simulator - Volontariapp
+# traffic-simulator
 
-Service autonome de simulation de trafic et d'activité en temps réel pour l'écosystème Volontariapp.
+Standalone daemon that generates realistic, continuous activity on the Volontariapp platform, plus a separate load ramp tool (`yarn load`) that measures the platform's limit.
 
-## Fonctionnalités Clés
-- **Invariant des 20 Arrondissements de Paris** : Maintient en permanence au moins 1 événement `IN_PROGRESS` (en direct) dans chacun des 20 arrondissements (75001 à 75020) avec coordonnées GPS réelles.
-- **Cycle de Vie & Posts Réalistes** :
-  - Publication d'un post d'ouverture avec photo HD thématique téléversée via MinIO/ms-storage (Cleanwalk, Maraude, Végétalisation, Atelier vélo, etc.).
-  - Participations multiples de bénévoles virtuels et interactions.
-  - Publication d'un post de fin avec photo de bilan réel et clôture de l'event en `EVENT_STATE_FINISHED`.
-- **Peuplement de Masse** : Capacité à pré-peupler jusqu'à 500 événements simultanés.
-- **Déploiement K3s Durci** : Profil **PSA Restricted** et NetworkPolicies default-deny.
+## Overview
 
-## Démarrage en Local
+- **Paris live events**: keeps `EVENTS_PER_DISTRICT` (default 3) events live (`EVENT_STATE_IN_PROGRESS`) in each of the 20 Paris arrondissements (75001 to 75020), with real GPS coordinates.
+- **Realistic event lifecycle**: an opening post with a themed photo uploaded through the gateway storage flow (`/storage/upload-url`, then `/storage/files/:id/confirm`), virtual volunteers joining, a closing post with a wrap-up photo, then `EVENT_STATE_FINISHED`.
+- **Optional mass seed**: with `INITIAL_MASS_SEED=true`, creates `MASS_EVENTS_COUNT` (default 150) future or recent past events at startup.
+- **Social activity**: reactions on posts from real users, a follow graph between virtual actors, background likes and comments, and followers for real accounts.
+- **Events around real users**: live events created near the positions of active users, wherever they are.
+- **Load ramp**: a separate CLI that raises the request rate step by step and stops automatically when the platform degrades.
+
+Everything goes through the public REST API of `api-gateway`, with virtual accounts (actors). The simulator never talks to a microservice or a database directly.
+
+## Getting started
+
+Prerequisites: Node.js 24 (the version of the Docker image), Yarn 4 (Corepack), and a running `api-gateway`.
 
 ```bash
 yarn install
 API_GATEWAY_URL="http://localhost:3000" TICK_INTERVAL_MS=5000 yarn dev
 ```
 
-## Réactions sociales sur les posts
+| Script | Command |
+| :--- | :--- |
+| `yarn dev` | Runs the daemon from source (`tsx src/index.ts`) |
+| `yarn build` / `yarn start` | Compiles to `dist/` and runs the compiled daemon |
+| `yarn load` | Load ramp (`src/load.ts`) |
+| `yarn load:setup` / `yarn load:cleanup` | Load write pool setup and cleanup (`src/load-admin.ts`) |
+| `yarn test` | Unit tests (`node --test` on `test/**/*.test.ts`) |
+| `yarn typecheck` | Type-checks sources and tests |
+| `yarn format` | Prettier on `src/` |
 
-Quand un vrai utilisateur (hors vivier de simulateurs) publie un post, le simulateur le détecte (scan toutes les 4 s) et planifie un échéancier complet : 12 à 25 likes (environ 40 % dans les 20 premières secondes, le reste sur 3 minutes) et 4 à 8 commentaires (le premier entre 4 et 9 s). Un acteur ne like et ne commente qu'une fois par post. Les posts déjà présents au démarrage ne reçoivent aucune réaction.
-
-| Variable | Défaut | Rôle |
-| :--- | :--- | :--- |
-| `POST_SCAN_INTERVAL_MS` | `4000` | Fréquence du scan des nouveaux posts |
-| `REACTION_TICK_MS` | `1000` | Pas d'exécution des réactions dues |
-| `POST_LIKES_MIN` / `POST_LIKES_MAX` | `12` / `25` | Fourchette de likes par post |
-| `POST_COMMENTS_MIN` / `POST_COMMENTS_MAX` | `4` / `8` | Fourchette de commentaires par post |
-| `TARGET_ACTORS` | `120` | Taille du vivier (300 en production) |
-| `ACTOR_BATCH_PAUSE_MS` | `1000` | Pause entre deux lots de création ou renommage de comptes |
-| `FORCE_IDENTITY_SYNC` | `false` | Vérifie et corrige les pseudos de tous les comptes au démarrage |
-
-Les pseudos et bios sont générés de façon déterministe (`src/actors/actor-identity.ts`). Les comptes existants sont renommés en place (`PATCH /users/me`), l'historique est conservé. Pour ne pas réécrire 300 comptes à chaque redéploiement, le simulateur lit d'abord trois comptes sentinelles (premier, milieu, dernier, `GET /users/me`) : s'ils portent déjà leur pseudo cible, la phase est sautée. Sinon, chaque compte est lu et seuls ceux en écart sont écrits. `FORCE_IDENTITY_SYNC=true` force cette vérification complète (un écart isolé hors sentinelles n'est sinon pas détecté).
-
-## Renouvellement de session sur 401
-
-Les access tokens expirent. Toute requête authentifiée qui reçoit un 401 (client API et upload de médias) déclenche un renouvellement de la session de l'acteur concerné, puis est rejouée une seule fois avec le nouveau token :
-
-1. `POST /users/refresh` avec le refresh token de l'acteur ;
-2. en secours, re-login avec email et mot de passe (3 tentatives).
-
-Les 401 concurrents d'un même acteur partagent un seul renouvellement réseau. Un second 401 après renouvellement n'est pas rejoué (pas de boucle). Les renouvellements sont journalisés en une ligne agrégée toutes les 10 s.
-
-En prévention, le simulateur vérifie le claim `exp` des access tokens toutes les `TOKEN_CHECK_INTERVAL_SEC` secondes et renouvelle ceux qui expirent dans moins de `TOKEN_REFRESH_AHEAD_SEC`. Les 401 n'apparaissent donc qu'en cas d'échec de ce renouvellement préventif. Pendant la fenêtre de sommeil, cette vérification est suspendue.
-
-| Variable | Défaut | Rôle |
-| :--- | :--- | :--- |
-| `TOKEN_REFRESH_AHEAD_SEC` | `300` | Renouvelle un token expirant dans moins de ce délai |
-| `TOKEN_CHECK_INTERVAL_SEC` | `60` | Fréquence de vérification des expirations |
-
-## Events autour des utilisateurs
-
-Pour qu'un utilisateur reel voie de l'activite pres de lui, quel que soit l'endroit, le simulateur cree des events en direct dans un rayon autour de chaque centre. Les events parisiens et le pool principal ne changent pas. Desactive tant qu'aucun centre n'est donne.
-
-**D'ou viennent les centres**
-- **Automatiquement** : avec `SIMULATOR_ADMIN_EMAIL` et `SIMULATOR_ADMIN_PASSWORD` (un compte ADMIN dedie), le simulateur lit a chaque vague `GET /ranking/admin/active-locations`. La route renvoie les positions des utilisateurs qui en ont envoye une dans les `LOCAL_ACTIVE_MAX_AGE_MIN` dernieres minutes, arrondies a 1 km et dedoublonnees, sans aucun identifiant. Les comptes du simulateur n'envoient jamais de position : seuls de vrais utilisateurs apparaissent. Quand un utilisateur ferme l'app, sa cellule sort de la liste au bout de ce delai.
-- **A la main** : `LOCAL_CENTERS="lat,lng;lat,lng"`, en plus ou a la place. Utile pour forcer un lieu de test.
-- Si la lecture automatique echoue (route indisponible, identifiants refuses), la vague continue avec les centres fixes.
-
-**Ce que fait une vague** (toutes les `LOCAL_EVENTS_INTERVAL_SEC`, 5 min)
-- `LOCAL_EVENTS_MIN` a `LOCAL_EVENTS_MAX` events par centre, avec au plus `LOCAL_MAX_CENTERS` centres (les centres fixes d'abord, puis un tirage au hasard parmi les cellules).
-- Chaque event est pose sur un point tire uniformement dans le rayon. Une position decouverte est arrondie a 1 km : le rayon de sa cellule est reduit de 710 m (la moitie de la diagonale) pour que l'event reste dans `LOCAL_RADIUS_METERS` de l'utilisateur, ou quasi, quel que soit son point exact dans la cellule.
-- Le point est converti en adresse reelle (reverse-geocodage OpenStreetMap Nominatim, 1 requete par seconde au plus) : `post-processor-event` geocode ensuite cette adresse et pose les coordonnees. Si le point n'a pas d'adresse, 3 points sont essayes avant d'abandonner l'event.
-- Meme cycle de vie que les events parisiens (cover, post d'ouverture, participants, emargement, bilan, cloture), avec une duree de `LOCAL_EVENT_LIFESPAN_SEC`.
-- Les organisateurs et participants sont un pool distinct de `LOCAL_ACTORS` comptes (`local.NNNN@simulator.volontariapp.test`), avec des pseudos et bios sans arrondissement. Leurs posts ne declenchent aucune reaction automatique.
-- La fenetre de sommeil s'applique : plus de vague pendant le vidage, events clotures a l'entree dans la fenetre.
-
-**Vie privee** : les positions ne sont ni journalisees ni stockees par le simulateur, qui ne garde que les cellules de la derniere lecture en memoire. La route est reservee aux admins cote gateway et cote `ms-ranking`.
-
-| Variable | Defaut | Role |
-| :--- | :--- | :--- |
-| `SIMULATOR_ADMIN_EMAIL` / `SIMULATOR_ADMIN_PASSWORD` | vide | Compte ADMIN du simulateur (secret) : active la lecture des positions |
-| `LOCAL_CENTERS` | vide | Centres fixes `lat,lng;lat,lng` |
-| `LOCAL_MAX_CENTERS` | `10` | Plafond de centres par vague |
-| `LOCAL_ACTIVE_MAX_AGE_MIN` | `30` | Age maximal d'une position consideree comme active |
-| `LOCAL_ACTORS` | `40` | Comptes "gens du coin", en plus de `TARGET_ACTORS` |
-| `LOCAL_RADIUS_METERS` | `2000` | Rayon autour de chaque centre |
-| `LOCAL_EVENTS_INTERVAL_SEC` | `300` | Delai entre deux vagues |
-| `LOCAL_EVENTS_MIN` / `LOCAL_EVENTS_MAX` | `1` / `2` | Events par vague et par centre |
-| `LOCAL_EVENT_LIFESPAN_SEC` | `900` | Duree d'un event en direct |
-| `LOCAL_GEOCODER_USER_AGENT` | `VolontariApp-TrafficSimulator/1.0` | User-Agent envoye a Nominatim |
-
-En local (`NODE_ENV=local`), `post-processor-event` saute le geocodage : les events n'ont alors pas de coordonnees.
-
-## Relations, activité de fond et montée en charge
-
-Trois moteurs donnent au réseau l'allure d'une vraie communauté. Ils tournent dans le même pod que le reste et respectent la fenêtre de sommeil.
-
-**Graphe de follow entre acteurs** (`SocialGraphEngine`). Chaque acteur du pool principal en suit `SOCIAL_FOLLOWS_MIN` à `SOCIAL_FOLLOWS_MAX`, avec une préférence pour les comptes populaires (queue longue : quelques comptes très suivis, la plupart peu), et `SOCIAL_RECIPROCITY_PERCENT` % des cibles suivent en retour. Le plan est une fonction pure des emails (`src/social/follow-plan.ts`) : un redéploiement retrouve exactement les mêmes liens, et un acteur absent ne change pas ceux des autres. Au démarrage, trois liens sentinelles (premier, milieu, dernier) sont lus avec `GET /social/users/:id/is-following` : s'ils existent, rien n'est écrit. Sinon le plan est appliqué en arrière-plan, `SOCIAL_FOLLOW_CONCURRENCY` appels à la fois avec `SOCIAL_FOLLOW_PAUSE_MS` entre deux lots, pour ne pas saturer `ms-social` et Neo4j. Un 409 (lien déjà présent) compte comme un succès. Avec 1500 acteurs : environ 34 000 liens, une trentaine de minutes la première fois. `FORCE_SOCIAL_SYNC=true` rejoue tout le plan.
-
-**Activité de fond** (`AmbientActivityEngine`). En continu, des acteurs likent et commentent les posts des simulateurs (events parisiens et locaux, 50 derniers posts relus toutes les 15 s). Un acteur ne like et ne commente qu'une fois par post, les textes de commentaires ne se répètent pas sur un même post, et les posts des comptes qu'un acteur suit pèsent 4 fois plus dans son tirage. Les posts de vrais utilisateurs sont exclus : `UserReactionEngine` s'en charge avec son propre échéancier. Une rafale optionnelle (`AMBIENT_BURST_SIZE`) reproduit un pic d'utilisateurs simultanés ; `AMBIENT_MAX_CONCURRENCY` borne le nombre d'appels en vol, rafale comprise.
-
-**Followers des vrais comptes** (`RealUserFollowEngine`). Avec le compte ADMIN du simulateur, la liste `GET /users` est parcourue en entier (pages de 500) toutes les `REAL_USERS_SCAN_INTERVAL_SEC` secondes. Chaque compte réel nouveau (ni acteur, ni email du domaine du simulateur, ni le compte admin) est suivi par `REAL_FOLLOWERS_MIN` à `REAL_FOLLOWERS_MAX` acteurs tirés au hasard, étalés entre 5 s et 10 min pour éviter une rafale de notifications. `REAL_FOLLOW_EXISTING=true` traite aussi les comptes déjà présents au démarrage ; un redémarrage ne crée ni doublon ni nouvelle notification (409). La liste n'a ni date ni ordre garanti : le moteur compare à l'ensemble déjà vu.
-
-| Variable | Défaut | Rôle |
-| :--- | :--- | :--- |
-| `SOCIAL_GRAPH_ENABLED` | `true` | Active le graphe de follow |
-| `SOCIAL_FOLLOWS_MIN` / `SOCIAL_FOLLOWS_MAX` | `5` / `30` | Follows sortants par acteur |
-| `SOCIAL_RECIPROCITY_PERCENT` | `30` | Part des cibles qui suivent en retour |
-| `SOCIAL_FOLLOW_CONCURRENCY` | `10` | Appels de follow simultanés pendant la construction |
-| `SOCIAL_FOLLOW_PAUSE_MS` | `500` | Pause entre deux lots d'écriture |
-| `FORCE_SOCIAL_SYNC` | `false` | Rejoue tout le plan malgré les sentinelles |
-| `AMBIENT_ENABLED` | `true` | Active l'activité de fond |
-| `AMBIENT_ACTIONS_PER_SEC` | `8` | Débit continu (likes et commentaires) |
-| `AMBIENT_COMMENT_PERCENT` | `15` | Part des actions qui sont des commentaires |
-| `AMBIENT_MAX_LIKES_PER_POST` / `AMBIENT_MAX_COMMENTS_PER_POST` | `150` / `25` | Plafonds par post |
-| `AMBIENT_BURST_SIZE` | `0` | Actions par rafale (0 : pas de rafale) |
-| `AMBIENT_BURST_INTERVAL_MIN` | `30` | Délai entre deux rafales |
-| `AMBIENT_MAX_CONCURRENCY` | `250` | Appels simultanés maximum |
-| `REAL_FOLLOWERS_ENABLED` | `true` | Active les followers des vrais comptes (compte ADMIN requis) |
-| `REAL_FOLLOWERS_MIN` / `REAL_FOLLOWERS_MAX` | `6` / `15` | Acteurs qui suivent chaque compte réel |
-| `REAL_USERS_SCAN_INTERVAL_SEC` | `120` | Fréquence de lecture de la liste des utilisateurs |
-| `REAL_FOLLOW_EXISTING` | `true` | Inclut les comptes déjà présents au démarrage |
-
-**Passer à 1500 acteurs.** `TARGET_ACTORS=1500` (et `LOCAL_ACTORS=200`). Le pool principal écarte désormais les pseudos du pool local (`reservedLocalPseudos`), indispensable au-delà de 1000 acteurs ; les 1000 premiers acteurs gardent exactement leur identité. Le rôle organisateur reste 25 % du pool : les comptes d'index 75 à 374, volontaires jusque-là, deviennent organisateurs en mémoire (leur bio en base n'est pas réécrite, seul le pseudo est réconcilié). Le démarrage se connecte ou crée 1500 comptes par lots de 20 (hachage de mot de passe côté `ms-user`) et le réveil après la fenêtre de sommeil rafraîchit 1500 sessions : prévoir plusieurs minutes. Mesurer avant d'ajouter des pods : le goulot est la gateway, `ms-social` et `ms-post`, pas ce process.
-
-## Fenêtre de sommeil
-
-Entre `SLEEP_START_HOUR` et `SLEEP_END_HOUR` (fuseau `SLEEP_TIMEZONE`), le simulateur n'appelle plus l'API : aucun event, aucune réaction. `SLEEP_DRAIN_SEC` avant le début, la création d'events est suspendue ; à l'entrée dans la fenêtre, les events encore actifs sont clôturés. Au réveil, les sessions des acteurs sont rafraîchies. Le pod reste en vie, seul le trafic est coupé.
-
-| Variable | Défaut | Rôle |
-| :--- | :--- | :--- |
-| `SLEEP_ENABLED` | `false` | Active la fenêtre de sommeil |
-| `SLEEP_START_HOUR` / `SLEEP_END_HOUR` | `0` / `8` | Bornes (heure locale, la fenêtre peut passer minuit) |
-| `SLEEP_TIMEZONE` | `Europe/Paris` | Fuseau IANA |
-| `SLEEP_DRAIN_SEC` | `300` | Marge de vidage avant la fenêtre |
-
-## Tests
+### Tests
 
 ```bash
 yarn typecheck
 yarn test
 ```
 
-## Rampe de charge (lecture seule)
+## Core configuration
 
-Outil separe du simulateur d'activite : il cherche la limite du projet en montant le debit par paliers.
-Il se lance depuis une machine hors du cluster (sinon la charge consomme la RAM de l'hote mesure) et ne fait que des lectures.
+| Variable | Default | Role |
+| :--- | :--- | :--- |
+| `API_GATEWAY_URL` | `http://localhost:3000` | Gateway base URL |
+| `TICK_INTERVAL_MS` | `8000` | Main loop interval |
+| `EVENT_LIFESPAN_SEC` | `180` | Lifespan of a Paris live event |
+| `EVENTS_PER_DISTRICT` | `3` | Live events kept per arrondissement |
+| `PARALLEL_DISTRICT_BATCH` | `4` | Arrondissements processed in parallel per wave |
+| `INITIAL_MASS_SEED` | `false` | Seeds mass events at startup |
+| `MASS_EVENTS_COUNT` | `150` | Number of mass events to seed |
+
+## Social reactions on posts
+
+When a real user (outside the simulator pool) publishes a post, the simulator detects it (scan every 4 s) and schedules a full timeline: 12 to 25 likes (about 40% in the first 20 seconds, the rest over 3 minutes) and 4 to 8 comments (the first one between 4 and 9 s). An actor likes and comments a given post only once. Posts that already exist at startup receive no reaction.
+
+| Variable | Default | Role |
+| :--- | :--- | :--- |
+| `POST_SCAN_INTERVAL_MS` | `4000` | New post scan interval |
+| `REACTION_TICK_MS` | `1000` | Step at which due reactions are executed |
+| `POST_LIKES_MIN` / `POST_LIKES_MAX` | `12` / `25` | Likes per post |
+| `POST_COMMENTS_MIN` / `POST_COMMENTS_MAX` | `4` / `8` | Comments per post |
+| `TARGET_ACTORS` | `120` | Main actor pool size (300 in production) |
+| `ACTOR_BATCH_PAUSE_MS` | `1000` | Pause between two batches of account creation or renaming |
+| `FORCE_IDENTITY_SYNC` | `false` | Checks and fixes the pseudo of every account at startup |
+
+Pseudos and bios are generated deterministically (`src/actors/actor-identity.ts`). Existing accounts are renamed in place (`PATCH /users/me`), so their history is kept. To avoid rewriting 300 accounts on every redeploy, the simulator first reads three sentinel accounts (first, middle, last, `GET /users/me`): if they already carry their target pseudo, the phase is skipped. Otherwise every account is read and only the ones that differ are written. `FORCE_IDENTITY_SYNC=true` forces this full check (a single mismatch outside the sentinels is not detected otherwise).
+
+## Session renewal on 401
+
+Access tokens expire. Any authenticated request that gets a 401 (API client and media upload) triggers a renewal of that actor's session, then is replayed once with the new token:
+
+1. `POST /users/refresh` with the actor's refresh token;
+2. as a fallback, log in again with email and password (3 attempts).
+
+Concurrent 401s for the same actor share a single network renewal. A second 401 after renewal is not replayed (no loop). Renewals are logged as one aggregated line every 10 s.
+
+As a prevention, the simulator checks the `exp` claim of access tokens every `TOKEN_CHECK_INTERVAL_SEC` seconds and renews the ones that expire in less than `TOKEN_REFRESH_AHEAD_SEC`. A 401 therefore only shows up when this preventive renewal failed. This check is paused during the sleep window.
+
+| Variable | Default | Role |
+| :--- | :--- | :--- |
+| `TOKEN_REFRESH_AHEAD_SEC` | `300` | Renews a token that expires within this delay |
+| `TOKEN_CHECK_INTERVAL_SEC` | `60` | Expiry check interval |
+
+## Events around users
+
+So that a real user sees activity near them, wherever they are, the simulator creates live events within a radius around each center. The Paris events and the main pool are unchanged. Disabled while no center is given.
+
+**Where the centers come from**
+- **Automatically**: with `SIMULATOR_ADMIN_EMAIL` and `SIMULATOR_ADMIN_PASSWORD` (a dedicated ADMIN account), the simulator reads `GET /ranking/admin/active-locations` at each wave. The route returns the positions of users who sent one in the last `LOCAL_ACTIVE_MAX_AGE_MIN` minutes, rounded to 1 km and deduplicated, with no identifier. Simulator accounts never send a position: only real users show up. When a user closes the app, their cell leaves the list after this delay.
+- **Manually**: `LOCAL_CENTERS="lat,lng;lat,lng"`, in addition or instead. Useful to force a test location.
+- If the automatic read fails (route unavailable, credentials refused), the wave goes on with the fixed centers.
+
+**What a wave does** (every `LOCAL_EVENTS_INTERVAL_SEC`, 5 min)
+- `LOCAL_EVENTS_MIN` to `LOCAL_EVENTS_MAX` events per center, with at most `LOCAL_MAX_CENTERS` centers (fixed centers first, then a random draw among the cells).
+- Each event is placed on a point drawn uniformly within the radius. A discovered position is rounded to 1 km: the radius of its cell is reduced by 710 m (half the diagonal) so that the event stays within `LOCAL_RADIUS_METERS` of the user, or nearly, wherever they are in the cell.
+- The point is converted to a real address (OpenStreetMap Nominatim reverse geocoding, at most 1 request per second): `post-processor-event` then geocodes this address and sets the coordinates. If the point has no address, 3 points are tried before giving up on the event.
+- Same lifecycle as the Paris events (cover, opening post, participants, check-in, wrap-up, closing), with a duration of `LOCAL_EVENT_LIFESPAN_SEC`.
+- Organizers and participants come from a separate pool of `LOCAL_ACTORS` accounts (`local.NNNN@simulator.volontariapp.test`), with pseudos and bios that mention no arrondissement. Their posts trigger no automatic reaction.
+- The sleep window applies: no wave during the drain, events closed when the window starts.
+
+**Privacy**: the simulator neither logs nor stores positions; it only keeps the cells of the last read in memory. The route is restricted to admins on the gateway and in `ms-ranking`.
+
+| Variable | Default | Role |
+| :--- | :--- | :--- |
+| `SIMULATOR_ADMIN_EMAIL` / `SIMULATOR_ADMIN_PASSWORD` | empty | Simulator ADMIN account (secret): enables reading positions |
+| `LOCAL_CENTERS` | empty | Fixed centers `lat,lng;lat,lng` |
+| `LOCAL_MAX_CENTERS` | `10` | Maximum centers per wave |
+| `LOCAL_ACTIVE_MAX_AGE_MIN` | `30` | Maximum age of a position considered active |
+| `LOCAL_ACTORS` | `40` | "Local people" accounts, on top of `TARGET_ACTORS` |
+| `LOCAL_RADIUS_METERS` | `2000` | Radius around each center |
+| `LOCAL_EVENTS_INTERVAL_SEC` | `300` | Delay between two waves |
+| `LOCAL_EVENTS_MIN` / `LOCAL_EVENTS_MAX` | `1` / `2` | Events per wave and per center |
+| `LOCAL_EVENT_LIFESPAN_SEC` | `900` | Duration of a live event |
+| `LOCAL_GEOCODER_USER_AGENT` | `VolontariApp-TrafficSimulator/1.0` | User-Agent sent to Nominatim |
+
+Locally (`NODE_ENV=local`), `post-processor-event` skips geocoding: events then have no coordinates.
+
+## Relationships, background activity and scaling up
+
+Three engines make the network look like a real community. They run in the same pod as the rest and honor the sleep window.
+
+**Follow graph between actors** (`SocialGraphEngine`). Each actor of the main pool follows `SOCIAL_FOLLOWS_MIN` to `SOCIAL_FOLLOWS_MAX` others, with a preference for popular accounts (long tail: a few heavily followed accounts, most lightly followed), and `SOCIAL_RECIPROCITY_PERCENT`% of the targets follow back. The plan is a pure function of the emails (`src/social/follow-plan.ts`): a redeploy finds exactly the same links, and a missing actor does not change the others' links. At startup, three sentinel links (first, middle, last) are read with `GET /social/users/:id/is-following`: if they exist, nothing is written. Otherwise the plan is applied in the background, `SOCIAL_FOLLOW_CONCURRENCY` calls at a time with `SOCIAL_FOLLOW_PAUSE_MS` between two batches, so as not to saturate `ms-social` and Neo4j. A 409 (link already present) counts as a success. With 1500 actors: about 34,000 links, around thirty minutes the first time. `FORCE_SOCIAL_SYNC=true` replays the whole plan.
+
+**Background activity** (`AmbientActivityEngine`). Actors continuously like and comment the simulator's posts (Paris and local events, the latest 50 posts reread every 15 s). An actor likes and comments a given post only once, comment texts do not repeat on the same post, and posts from accounts an actor follows weigh 4 times more in its draw. Posts from real users are excluded: `UserReactionEngine` handles them with its own timeline. An optional burst (`AMBIENT_BURST_SIZE`) reproduces a spike of simultaneous users; `AMBIENT_MAX_CONCURRENCY` caps the number of in-flight calls, burst included.
+
+**Followers for real accounts** (`RealUserFollowEngine`). With the simulator ADMIN account, the whole `GET /users` list is read (pages of 500) every `REAL_USERS_SCAN_INTERVAL_SEC` seconds. Each new real account (not an actor, not an email of the simulator domain, not the admin account) is followed by `REAL_FOLLOWERS_MIN` to `REAL_FOLLOWERS_MAX` randomly drawn actors, spread between 5 s and 10 min to avoid a burst of notifications. `REAL_FOLLOW_EXISTING=true` also covers accounts already present at startup; a restart creates neither duplicates nor new notifications (409). The list has no date and no guaranteed order: the engine compares against the set already seen.
+
+| Variable | Default | Role |
+| :--- | :--- | :--- |
+| `SOCIAL_GRAPH_ENABLED` | `true` | Enables the follow graph |
+| `SOCIAL_FOLLOWS_MIN` / `SOCIAL_FOLLOWS_MAX` | `5` / `30` | Outgoing follows per actor |
+| `SOCIAL_RECIPROCITY_PERCENT` | `30` | Share of targets that follow back |
+| `SOCIAL_FOLLOW_CONCURRENCY` | `10` | Concurrent follow calls while building the graph |
+| `SOCIAL_FOLLOW_PAUSE_MS` | `500` | Pause between two write batches |
+| `FORCE_SOCIAL_SYNC` | `false` | Replays the whole plan despite the sentinels |
+| `AMBIENT_ENABLED` | `true` | Enables background activity |
+| `AMBIENT_ACTIONS_PER_SEC` | `8` | Continuous rate (likes and comments) |
+| `AMBIENT_COMMENT_PERCENT` | `15` | Share of actions that are comments |
+| `AMBIENT_MAX_LIKES_PER_POST` / `AMBIENT_MAX_COMMENTS_PER_POST` | `150` / `25` | Caps per post |
+| `AMBIENT_BURST_SIZE` | `0` | Actions per burst (0: no burst) |
+| `AMBIENT_BURST_INTERVAL_MIN` | `30` | Delay between two bursts, in minutes |
+| `AMBIENT_MAX_CONCURRENCY` | `250` | Maximum concurrent calls |
+| `REAL_FOLLOWERS_ENABLED` | `true` | Enables followers for real accounts (ADMIN account required) |
+| `REAL_FOLLOWERS_MIN` / `REAL_FOLLOWERS_MAX` | `6` / `15` | Actors that follow each real account |
+| `REAL_USERS_SCAN_INTERVAL_SEC` | `120` | User list read interval |
+| `REAL_FOLLOW_EXISTING` | `true` | Includes accounts already present at startup |
+
+**Going to 1500 actors.** `TARGET_ACTORS=1500` (and `LOCAL_ACTORS=200`). The main pool now skips the pseudos of the local pool (`reservedLocalPseudos`), which is required beyond 1000 actors; the first 1000 actors keep exactly their identity. The organizer role stays at 25% of the pool: accounts with index 75 to 374, volunteers until then, become organizers in memory (their stored bio is not rewritten, only the pseudo is reconciled). Startup logs in or creates 1500 accounts in batches of 20 (password hashing in `ms-user`) and waking up after the sleep window refreshes 1500 sessions: expect several minutes. Measure before adding pods: the bottleneck is the gateway, `ms-social` and `ms-post`, not this process.
+
+## Sleep window
+
+Between `SLEEP_START_HOUR` and `SLEEP_END_HOUR` (time zone `SLEEP_TIMEZONE`), the simulator stops calling the API: no events, no reactions. `SLEEP_DRAIN_SEC` before the start, event creation is suspended; when the window starts, events still active are closed. On wake-up, actor sessions are refreshed. The pod stays alive, only the traffic stops.
+
+| Variable | Default | Role |
+| :--- | :--- | :--- |
+| `SLEEP_ENABLED` | `false` | Enables the sleep window |
+| `SLEEP_START_HOUR` / `SLEEP_END_HOUR` | `0` / `8` | Bounds (local hour, the window may span midnight) |
+| `SLEEP_TIMEZONE` | `Europe/Paris` | IANA time zone |
+| `SLEEP_DRAIN_SEC` | `300` | Drain margin before the window |
+
+## Load ramp (`yarn load`)
+
+A tool separate from the activity simulator: it looks for the project's limit by raising the rate step by step. Run it from a machine outside the cluster (otherwise the load consumes the RAM of the host being measured). By default it only reads.
 
 ```bash
 LOAD_BASE_URL="https://<gateway>" LOAD_STEPS="50,100,200" yarn load
 ```
 
-Coupez d'abord l'activite de fond du simulateur (`AMBIENT_ACTIONS_PER_SEC=0` ou deploiement a 0 replica) : elle s'ajoute au debit mesure.
+First turn off the simulator's background activity (`AMBIENT_ACTIONS_PER_SEC=0` or scale the deployment to 0 replicas): it adds to the measured rate.
 
-- Boucle ouverte : le debit est tenu par l'horloge, il ne baisse pas quand le serveur ralentit. Les requetes en vol sont plafonnees (`LOAD_MAX_IN_FLIGHT`), au-dela elles sont comptees `dropped` et comptent comme erreurs.
-- Arret automatique : `LOAD_ABORT_WINDOWS` fenetres consecutives (de `LOAD_WINDOW_SECONDS`) avec des erreurs (5xx, reseau, delai, dropped) ou des 429 au-dessus de `LOAD_ABORT_ERROR_RATE`, ou un p95 au-dessus de `LOAD_ABORT_P95_MS`. Un 429 soutenu arrete aussi la rampe : un rate limit repond vite, sans lui le palier paraitrait sain alors que la mesure n'est plus celle de l'application. Les 206 (fallback gateway) sont comptees a part.
-- Gateway publique derriere Cloudflare Access : exporter les memes variables que `nativapp/.env` (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, renseignees ensemble). Elles sont envoyees en `CF-Access-Client-Id` et `CF-Access-Client-Secret` (login des acteurs compris), jamais journalisees ni ecrites dans le rapport.
-- macOS : monter la limite de descripteurs avant le run (`ulimit -n 10240`), la valeur par defaut (256) coupe les connexions bien avant 1 000 req/s.
-- Confirmation avant chaque palier (`LOAD_CONFIRM=false` pour la couper). Ctrl+C termine la fenetre en cours.
-- Chaque requete porte `X-Load-Test: 1` pour filtrer le trafic dans Datadog. Les horodatages de chaque palier sont dans le rapport.
+- Open loop: the rate is held by the clock, it does not drop when the server slows down. In-flight requests are capped (`LOAD_MAX_IN_FLIGHT`); beyond that they are counted as `dropped` and count as errors.
+- Automatic stop: `LOAD_ABORT_WINDOWS` consecutive windows (of `LOAD_WINDOW_SECONDS`) with errors (5xx, network, timeout, dropped) or 429s above `LOAD_ABORT_ERROR_RATE`, or a p95 above `LOAD_ABORT_P95_MS`. A sustained 429 also stops the ramp: a rate limit answers fast, and without this rule the step would look healthy while it no longer measures the application. 206 responses (gateway fallback) are counted separately.
+- Public gateway behind Cloudflare Access: export the same variables as `nativapp/.env` (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, set together). They are sent as `CF-Access-Client-Id` and `CF-Access-Client-Secret` (actor logins included), and are never logged nor written to the report.
+- macOS: raise the file descriptor limit before the run (`ulimit -n 10240`); the default value (256) cuts connections well before 1,000 req/s.
+- Confirmation before each step (`LOAD_CONFIRM=false` to turn it off). Ctrl+C ends the current window.
+- Every request carries `X-Load-Test: 1` to filter the traffic in Datadog. The timestamps of each step are in the report.
 
-**Mode app (lectures de toute l'application).** `LOAD_MODE=app` remplace les 5 routes de reference par les lectures que nativapp envoie vraiment, melange `app-v1` (`src/load/app/app-profile.ts`, poids hypothetiques a recaler sur Datadog) : accueil sur `GET /ranking/feed` et resume des likes (`POST /social/likes-summary`, une lecture), swipe sur `GET /ranking/events`, recherche d'events (repli du swipe et carte en direct), detail d'un event, participants, posts lies, commentaires, profils, `is-following`, listes personnelles, classement. Les routes de detail visent un post, un event ou un utilisateur vu dans une reponse precedente ; tant qu'aucun n'est connu, la requete part sur la liste qui en fournit et compte sous ce nom. Avant le premier palier, 5 acteurs lisent 4 listes (hors mesure) pour remplir ces identifiants. Les ecritures du profil ne sont pas encore executables. `LOAD_MODE=routes` (defaut) garde exactement les requetes de reference.
+**Routes mode (default).** `LOAD_MODE=routes` sends the reference requests. Five routes are available (`events-list`, `events-list-app`, `posts-list`, `me`, `is-following`); the default mix uses four of them (`events-list:40,posts-list:30,me:20,is-following:10`).
+
+**App mode (reads of the whole application).** `LOAD_MODE=app` replaces the reference routes with the reads nativapp actually sends, mix `app-v1` (`src/load/app/app-profile.ts`, hypothetical weights to recalibrate against Datadog): home on `GET /ranking/feed` and the likes summary (`POST /social/likes-summary`, a read), swipe on `GET /ranking/events`, event search (swipe fallback and live map), event detail, participants, linked posts, comments, profiles, `is-following`, personal lists, leaderboard. Detail routes target a post, an event or a user seen in a previous response; while none is known, the request goes to the list that provides one and is counted under that name. Before the first step, 5 actors read 4 lists (outside the measurement) to fill these identifiers. Profile writes are not executable yet.
 
 ```bash
 LOAD_MODE=app LOAD_STEPS="10" LOAD_STEP_SECONDS=60 yarn load
-LOAD_MODE=app LOAD_MIX="ranking-feed:3,likes-summary:2,me:1" yarn load   # sous-ensemble des routes d'app
+LOAD_MODE=app LOAD_MIX="ranking-feed:3,likes-summary:2,me:1" yarn load   # subset of the app routes
 ```
 
-**Pool d'ecriture et nettoyage.** Les ecritures de la rampe ne partent que de comptes `load.NNNN@simulator.volontariapp.test` (troisieme pool, pseudos distincts des pools principal et local) et ne visent que des objets du pool : des events de fixture en DRAFT (prefixe `[charge] `, jamais publies, donc absents du ranking et des listes des vrais utilisateurs) et les autres comptes load.
+**Write pool and cleanup.** Ramp writes only come from `load.NNNN@simulator.volontariapp.test` accounts (a third pool, with pseudos distinct from the main and local pools) and only target pool objects: fixture events in DRAFT (prefix `[charge] `, never published, so absent from the ranking and from real users' lists) and the other load accounts.
 
 ```bash
-yarn load:setup                  # cree les comptes absents et LOAD_FIXTURE_EVENTS events DRAFT (une fois)
-yarn load:cleanup --dry-run      # compte ce que le pool a ecrit, sans rien toucher
-yarn load:cleanup                # retire follows, souhaits et participations, puis relit tout (code 2 s'il reste quelque chose)
-yarn load:cleanup --purge        # retire aussi les events de fixture
+yarn load:setup                  # creates missing accounts and LOAD_FIXTURE_EVENTS DRAFT events (once)
+yarn load:cleanup --dry-run      # counts what the pool wrote, without touching anything
+yarn load:cleanup                # removes follows, wishes and participations, then rereads everything (exit code 2 if something remains)
+yarn load:cleanup --purge        # also removes the fixture events
 ```
 
-Le nettoyage lit les listes du graphe social (`/social/follows`, `/social/events/{wished,participated}`), ne retire que les relations vers des objets du pool et signale les autres sans les toucher. Hors `setup`, un compte absent est ignore, jamais cree. Variables : `LOAD_POOL_ACTORS` (200), `LOAD_FIXTURE_EVENTS` (10), plus `LOAD_BASE_URL` et le jeton Cloudflare Access comme `yarn load`.
+Cleanup reads the social graph lists (`/social/follows`, `/social/events/{wished,participated}`), only removes relations to pool objects, and reports the others without touching them. Outside `setup`, a missing account is skipped, never created. Variables: `LOAD_POOL_ACTORS` (200), `LOAD_FIXTURE_EVENTS` (10), plus `LOAD_BASE_URL` and the Cloudflare Access token as for `yarn load`.
 
-**Ecritures en mode app (`LOAD_WRITES`).** Absent ou `off` : lectures seules. `default` : les ecritures invisibles des vrais utilisateurs, souhait et participation (bascules sur les events DRAFT du pool), follow et unfollow entre comptes load, passes du swipe (lots de 5) sur ces events. Liste explicite pour aller plus loin : `ranking-refresh`, `like-toggle`, `comment-cycle`, `post-cycle` (posts texte du pool, visibles dans les fils pendant leur vie de 60 s, commentaires de 30 s). `location` et `event-cycle` sont refusees. Chaque ecriture part d'un compte `load.NNNN` (jeton du pool, pas celui de l'acteur de lecture) ; une paire deja en vol n'est pas rejouee ; un 409 ou un 404 recale l'etat. En fin de rampe, le nettoyage du pool tourne seul et relit tout (code 2 s'il reste quelque chose). Prealable : `yarn load:setup`.
+**Writes in app mode (`LOAD_WRITES`).** Absent or `off`: reads only. `default`: the writes real users do not see, wish and participation (toggles on the pool's DRAFT events), follow and unfollow between load accounts, swipe passes (batches of 5) on these events. An explicit list goes further: `ranking-refresh`, `like-toggle`, `comment-cycle`, `post-cycle` (pool text posts, visible in feeds during their 60 s life, comments living 30 s). `location` and `event-cycle` are refused. Each write comes from a `load.NNNN` account (pool token, not the token of the reading actor); a pair already in flight is not replayed; a 409 or a 404 resynchronizes the state. At the end of the ramp, pool cleanup runs on its own and rereads everything (exit code 2 if something remains). Prerequisite: `yarn load:setup`.
 
 ```bash
 LOAD_MODE=app LOAD_WRITES=default LOAD_STEPS="10" LOAD_RAMP_UP_SECONDS=10 yarn load
-LOAD_MODE=app LOAD_WRITES=default,like-toggle,comment-cycle,post-cycle yarn load   # second passage
+LOAD_MODE=app LOAD_WRITES=default,like-toggle,comment-cycle,post-cycle yarn load   # second pass
 ```
 
-**Sonde des effets asynchrones.** Quand `like-toggle` ou `comment-cycle` sont actives, les `LOAD_PROBE_SOCKETS` (20) premiers comptes load ouvrent un socket comme nativapp (`/api/v1/socket.io`, websocket). Chaque like ou commentaire accepte par la gateway attend son message `post.liked` ou `post.comment.created` adresse a l'emetteur (`isEmitter: true`) : le delai couvre outbox, Redis Stream, post-processor de ws-service et envoi. Par fenetre : recus, perdus (au-dela de `LOAD_PROBE_LOST_AFTER_MS`, 60 s), p50 et p95. Arret automatique si le p95 depasse `LOAD_ABORT_ASYNC_P95_MS` (30 s) ou si plus de `LOAD_ABORT_ASYNC_LOST_RATE` (2 %) des effets sont perdus, deux fenetres de suite. Les ecritures par defaut (souhait, participation, follow, passe) n'envoient aucun message WebSocket : leur suivi passe par l'enregistreur `async.log` de la skill `volontariapp-load-ramp`. Attention : ws-service diffuse aussi chaque like et commentaire a tous les clients connectes (`broadcastExcept`), vrais utilisateurs compris.
+**Asynchronous effects probe.** When `like-toggle` or `comment-cycle` are enabled, the first `LOAD_PROBE_SOCKETS` (20) load accounts open a socket like nativapp (`/api/v1/socket.io`, websocket). Each like or comment accepted by the gateway waits for its `post.liked` or `post.comment.created` message addressed to the emitter (`isEmitter: true`): the delay covers outbox, Redis Stream, ws-service post-processor and delivery. Per window: received, lost (beyond `LOAD_PROBE_LOST_AFTER_MS`, 60 s), p50 and p95. Automatic stop if the p95 exceeds `LOAD_ABORT_ASYNC_P95_MS` (30 s) or if more than `LOAD_ABORT_ASYNC_LOST_RATE` (2%) of effects are lost, two windows in a row. The default writes (wish, participation, follow, pass) send no WebSocket message: they are tracked by the `async.log` recorder of the `volontariapp-load-ramp` skill. Warning: ws-service also broadcasts each like and comment to all connected clients (`broadcastExcept`), real users included.
 
-**Demarrage a froid et montee rapide.** Par defaut, chaque palier part a plein debit et ses `LOAD_WARMUP_SECONDS` premieres secondes sont jetees. Pour mesurer ce que vivent les utilisateurs pendant une attaque, lire le debut a part :
+**Cold start and fast ramp-up.** By default, each step starts at full rate and its first `LOAD_WARMUP_SECONDS` seconds are discarded. To measure what users experience during an attack, read the beginning separately:
 
 ```bash
-# attaque brutale : 0 a 200 req/s d'un coup, les 10 premieres secondes lues seconde par seconde
+# sudden attack: 0 to 200 req/s at once, the first 10 seconds read second by second
 LOAD_STEPS="200" LOAD_WARMUP_SECONDS=0 LOAD_ONSET_SECONDS=10 yarn load
-# montee rapide : 0 a 300 req/s en 5 s, puis 60 s de mesure
+# fast ramp-up: 0 to 300 req/s in 5 s, then 60 s of measurement
 LOAD_STEPS="300" LOAD_RAMP_UP_SECONDS=5 LOAD_WARMUP_SECONDS=0 LOAD_ONSET_SECONDS=15 yarn load
 ```
 
-Le debut de palier range chaque requete selon la seconde ou elle est partie (une requete lancee a la seconde 2 qui repond en 8 s compte dans la seconde 2). Il apparait dans le tableau final (« Debut de palier ») et, seconde par seconde, dans `steps[].onset.series` du rapport JSON. L'arret automatique s'applique aussi pendant ce debut : pour laisser passer un depart lent, relever `LOAD_ABORT_WINDOWS` ou `LOAD_ABORT_P95_MS`.
+The step onset files each request under the second it was sent (a request sent at second 2 that answers in 8 s counts in second 2). It appears in the final table ("Debut de palier") and, second by second, in `steps[].onset.series` of the JSON report. The automatic stop also applies during the onset: to let a slow start through, raise `LOAD_ABORT_WINDOWS` or `LOAD_ABORT_P95_MS`.
 
-| Variable | Defaut | Role |
+| Variable | Default | Role |
 | :--- | :--- | :--- |
-| `LOAD_BASE_URL` | obligatoire | Gateway visee (aucune valeur par defaut) |
-| `LOAD_STEPS` | `50,100,200,400,800,1000` | Debits cibles en req/s |
-| `LOAD_STEP_SECONDS` / `LOAD_WARMUP_SECONDS` | `60` / `10` | Duree de mesure et echauffement par palier |
-| `LOAD_MODE` | `routes` | `routes` : 5 routes de reference ; `app` : lectures de nativapp (`app-v1`) |
-| `LOAD_WRITES` | `off` | Ecritures du mode app : `off`, `default` ou liste de routes d'ecriture |
-| `LOAD_POOL_ACTORS` | `200` | Comptes `load.NNNN` ouverts pour les ecritures |
-| `LOAD_PROBE_SOCKETS` | `20` | Sockets de la sonde asynchrone (0 : sans sonde) |
-| `LOAD_ABORT_ASYNC_P95_MS` / `LOAD_ABORT_ASYNC_LOST_RATE` | `30000` / `0.02` | Seuils d'arret sur les effets asynchrones |
-| `LOAD_RAMP_UP_SECONDS` | `0` | Montee lineaire de 0 au debit du palier, avant l'echauffement et hors statistiques (0 : plein debit des la premiere seconde) |
-| `LOAD_ONSET_SECONDS` | `0` | Lit a part les N premieres secondes du palier (montee et echauffement compris), avec une serie par seconde ; 0 : desactive |
-| `LOAD_ACTORS` | `200` | Comptes existants utilises (memes identites que le pool principal, aucun renommage) |
-| `LOAD_MIX` | `events-list:40,posts-list:30,me:20,is-following:10` | Routes et poids. Routes : `events-list`, `events-list-app`, `posts-list`, `me`, `is-following`. `events-list-app` ajoute les filtres de nativapp (`excludeBlockedUsers`, `excludeParticipatedByMe`, `excludeCreatedByMe`, `excludeWishedByMe`), qui coutent des appels pagines a ms-social : l'utiliser a la place de `events-list` pour une mesure fidele a l'application |
-| `LOAD_TIMEOUT_MS` | `10000` | Delai par requete |
-| `LOAD_REPORT_PATH` | `load-report.json` | Rapport JSON, tableau affiche en fin de run |
+| `LOAD_BASE_URL` | required | Target gateway (no default value); `/api/v1` is appended if missing |
+| `LOAD_STEPS` | `50,100,200,400,800,1000` | Target rates in req/s |
+| `LOAD_STEP_SECONDS` / `LOAD_WARMUP_SECONDS` | `60` / `10` | Measurement duration and warm-up per step |
+| `LOAD_WINDOW_SECONDS` | `10` | Measurement window, unit of the automatic stop |
+| `LOAD_MODE` | `routes` | `routes`: reference routes; `app`: nativapp reads (`app-v1`) |
+| `LOAD_WRITES` | `off` | App mode writes: `off`, `default` or a list of write routes |
+| `LOAD_POOL_ACTORS` | `200` | `load.NNNN` accounts opened for writes |
+| `LOAD_PROBE_SOCKETS` | `20` | Async probe sockets (0: no probe) |
+| `LOAD_PROBE_LOST_AFTER_MS` | `60000` | Delay after which an expected effect counts as lost |
+| `LOAD_ABORT_ASYNC_P95_MS` / `LOAD_ABORT_ASYNC_LOST_RATE` | `30000` / `0.02` | Stop thresholds on asynchronous effects |
+| `LOAD_ABORT_ERROR_RATE` | `0.05` | Error (or 429) rate that marks a window as failing |
+| `LOAD_ABORT_P95_MS` | `2000` | p95 that marks a window as failing |
+| `LOAD_ABORT_WINDOWS` | `2` | Consecutive failing windows before the stop |
+| `LOAD_MAX_IN_FLIGHT` | `2000` | Client-side in-flight cap, beyond which requests are `dropped` |
+| `LOAD_RAMP_UP_SECONDS` | `0` | Linear ramp from 0 to the step rate, before warm-up and outside statistics (0: full rate from the first second) |
+| `LOAD_ONSET_SECONDS` | `0` | Reads the first N seconds of the step separately (ramp-up and warm-up included), with a per-second series; 0: disabled |
+| `LOAD_ACTORS` | `200` | Existing accounts used (same identities as the main pool, no renaming) |
+| `LOAD_MIX` | `events-list:40,posts-list:30,me:20,is-following:10` | Routes and weights. Routes: `events-list`, `events-list-app`, `posts-list`, `me`, `is-following`. `events-list-app` adds the nativapp filters (`excludeBlockedUsers`, `excludeParticipatedByMe`, `excludeCreatedByMe`, `excludeWishedByMe`), which cost paginated calls to ms-social: use it instead of `events-list` for a measurement faithful to the application. In app mode, takes app route names |
+| `LOAD_TIMEOUT_MS` | `10000` | Per-request timeout |
+| `LOAD_CONFIRM` | `true` | Asks for confirmation on stdin before each step |
+| `LOAD_REPORT_PATH` | `load-report.json` | JSON report; a table is printed at the end of the run |
+
+## Deployment
+
+The `Dockerfile` builds a two-stage `node:24-alpine` image that runs as non-root user `1001` (compatible with Pod Security Admission `restricted`). The CI workflow (`.github/workflows/ci.yml`) type-checks, runs the unit tests and compiles on pushes and pull requests to `main`, then publishes `ghcr.io/volontariapp/traffic-simulator`. Kubernetes manifests live in the [deploy](https://github.com/Volontariapp/deploy) repository.
+
+## Project structure
+
+```
+src/
+  index.ts          simulator daemon entry point
+  load.ts           load ramp entry point
+  load-admin.ts     load pool setup and cleanup
+  actors/           actor pool and deterministic identities
+  auth/             token expiry and 401 retry
+  clients/          gateway API client, active locations source
+  config/           environment configuration
+  engines/          Paris live, mass events, local events, reactions, social graph, ambient, real-user follows
+  geo/              Paris districts, local areas, reverse geocoding
+  load/             load ramp (scheduler, abort policy, report, app mode, fixtures, async probe)
+  media/            photo bank and uploader
+  schedule/         sleep window
+  social/           follow plan
+  templates/        event blueprints
+test/               unit tests (node:test)
+```
+
+## Related repositories
+
+- [api-gateway](https://github.com/Volontariapp/api-gateway): the REST API the simulator drives
+- [nativapp](https://github.com/Volontariapp/nativapp): the mobile app whose reads the app mode reproduces
+- [ws-service](https://github.com/Volontariapp/ws-service): WebSocket service observed by the async probe
+- [deploy](https://github.com/Volontariapp/deploy): Kubernetes manifests
+- [Volontariapp organization](https://github.com/Volontariapp)
