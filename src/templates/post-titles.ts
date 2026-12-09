@@ -54,7 +54,8 @@ function compose(lead: string, subject: string, place: string | undefined, suffi
 }
 
 /**
- * Titres candidats d'un post d'ouverture ou de bilan, du plus simple au plus precis.
+ * Titres candidats d'un post d'ouverture ou de bilan. Le premier est precis a la minute : avec
+ * plusieurs centaines d'events par jour, un titre au jour pres serait presque toujours deja pris.
  * Les candidats non conformes sont ecartes ; l'appelant essaie le suivant sur un 409 (titre pris).
  */
 export function livePostTitles(input: LivePostTitleInput): string[] {
@@ -69,11 +70,12 @@ export function livePostTitles(input: LivePostTitleInput): string[] {
   const subject = input.subject.trim();
   const place = input.place.trim();
 
+  const when = `${day} à ${time}`;
   const candidates = [
-    compose(lead, subject, place, day),
-    compose(lead, subject, place, `${day} à ${time}`),
-    compose(other, subject, place, `${day} à ${time}`),
-    compose(lead, subject, undefined, `${day} à ${time}`),
+    compose(lead, subject, place, when),
+    compose(other, subject, place, when),
+    compose(lead, subject, undefined, when),
+    compose(other, subject, undefined, when),
   ];
   return [...new Set(candidates)].filter((title) => titleIssues(title).length === 0);
 }

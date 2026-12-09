@@ -13,10 +13,12 @@ describe('ApiClient.createPost', () => {
     mock.restoreAll();
   });
 
-  it('passe au titre suivant sur un 409 (titre deja pris)', async () => {
+  it('passe au titre suivant sur un 409 (titre deja pris), avec la meme cle d idempotence', async () => {
     const sent: string[] = [];
+    const keys = new Set<string>();
     mock.method(globalThis, 'fetch', async (_url: string | URL | Request, init?: RequestInit) => {
       sent.push(sentTitle(init));
+      keys.add((JSON.parse(String(init?.body)) as { idempotencyKey: string }).idempotencyKey);
       return sent.length === 1
         ? new Response('Post with title already exists', { status: 409 })
         : new Response(JSON.stringify({ id: 'post-2' }), { status: 201 });
@@ -27,6 +29,7 @@ describe('ApiClient.createPost', () => {
     });
     assert.equal(id, 'post-2');
     assert.deepEqual(sent, ['Bilan : maraude, mardi 9 décembre', 'Bilan : maraude, mardi 9 décembre à 14 h 32']);
+    assert.equal(keys.size, 1);
   });
 
   it('n envoie jamais un titre non conforme', async () => {

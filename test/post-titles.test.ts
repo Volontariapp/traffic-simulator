@@ -76,11 +76,11 @@ describe('livePostTitles', () => {
     }
   });
 
-  it('propose des candidats distincts, du moins au plus precis', () => {
+  it('propose des candidats distincts, le premier precis a la minute', () => {
     const titles = livePostTitles({ kind: 'start', subject: 'Maraude solidaire', place: 'Bastille', at: AT, rng: () => 0 });
     assert.equal(new Set(titles).size, titles.length);
-    assert.equal(titles[0], 'C’est parti : Maraude solidaire à Bastille, mercredi 9 décembre');
-    assert.equal(titles[1], 'C’est parti : Maraude solidaire à Bastille, mercredi 9 décembre à 14 h 32');
+    assert.equal(titles[0], 'C’est parti : Maraude solidaire à Bastille, mercredi 9 décembre à 14 h 32');
+    assert.equal(titles[1], 'On démarre : Maraude solidaire à Bastille, mercredi 9 décembre à 14 h 32');
   });
 });
 

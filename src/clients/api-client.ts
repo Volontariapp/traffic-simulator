@@ -459,6 +459,8 @@ export class ApiClient {
   /**
    * Cree un post en essayant les titres dans l'ordre : un 409 (titre deja pris, contrainte
    * `UQ_posts_title`) passe au suivant. Un titre non conforme n'est jamais envoye.
+   * La cle d'idempotence est la meme pour tous les essais : ms-post en derive l'id du post et y
+   * rattache les fichiers avant l'insertion, un second essai doit viser le meme id.
    */
   async createPost(
     token: string,
@@ -469,6 +471,7 @@ export class ApiClient {
       fileIds?: string[];
     },
   ): Promise<string | undefined> {
+    const idempotencyKey = randomUUID();
     for (const title of payload.titles) {
       const issues = postIssues({ title, content: payload.content });
       if (issues.length > 0) {
@@ -484,7 +487,7 @@ export class ApiClient {
             content: payload.content.trim(),
             eventId: payload.eventId,
             fileIds: payload.fileIds ?? [],
-            idempotencyKey: randomUUID(),
+            idempotencyKey,
           }),
         },
         token,

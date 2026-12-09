@@ -106,6 +106,11 @@ export class WritePlanner {
   private readonly nowMs: () => number;
   /** Rang de chaque compte load : donne a son post un titre propre, donc unique. */
   private readonly actorIndex = new Map<string, number>();
+  /**
+   * Generation du titre de chaque compte, avancee sur un 409 : un post cree cote serveur mais
+   * perdu cote client (delai depasse) garde son titre, le compte passe au suivant.
+   */
+  private readonly titleGeneration = new Map<string, number>();
 
   constructor(private readonly options: WritePlannerOptions) {
     if (options.loadActors.length < 2) throw new Error('Pool de charge insuffisant : 2 comptes au moins');
@@ -171,6 +176,7 @@ export class WritePlanner {
       case 'post-create': {
         const id = ok ? createdId(response.body) : undefined;
         if (id) this.posts.set(id, { id, authorId: op.actorId, createdAt: this.nowMs() });
+        if (status === 409) this.titleGeneration.set(op.actorId, (this.titleGeneration.get(op.actorId) ?? 0) + 1);
         return;
       }
       case 'post-delete':
@@ -192,6 +198,14 @@ export class WritePlanner {
     this.ops.set(target, op);
     if (op.kind !== 'none') this.pending.add(op.pending);
     return target;
+  }
+
+  /** Indices `rang + generation * taille du pool` : jamais le meme titre pour deux comptes. */
+  private postTitleFor(actorId: string): string {
+    const size = this.options.loadActors.length;
+    const generations = Math.floor(LOAD_POST_TITLE_CAPACITY / size);
+    const generation = (this.titleGeneration.get(actorId) ?? 0) % generations;
+    return loadPostTitle((this.actorIndex.get(actorId) ?? 0) + generation * size);
   }
 
   private actor(rng: () => number): UserAuthCredentials {
@@ -284,7 +298,7 @@ export class WritePlanner {
         );
       }
       if (own) continue;
-      const title = loadPostTitle(this.actorIndex.get(actor.id) ?? 0);
+      const title = this.postTitleFor(actor.id);
       assertConformPost({ title, content: LOAD_POST_CONTENT });
       return this.track(
         {

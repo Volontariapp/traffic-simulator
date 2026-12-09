@@ -38,13 +38,15 @@ console.log(
 );
 console.log(`Tick Interval         : ${config.tickIntervalMs}ms`);
 console.log(`Event Lifespan        : ${config.eventLifespanSec}s`);
-console.log(`Target Actors         : ${config.targetActors}`);
-console.log(`Events per District   : ${config.eventsPerDistrict} (${20 * config.eventsPerDistrict} events simultanes)`);
-console.log(`Concurrence Arrond.   : ${config.parallelDistrictBatch} par vague`);
-console.log(`Mass Events Seed      : ${config.initialMassSeed ? `Oui (${config.massEventsCount} events)` : 'Non'}`);
-console.log(
-  `Reactions posts       : ${reaction.likesMin}-${reaction.likesMax} likes, ${reaction.commentsMin}-${reaction.commentsMax} commentaires, scan ${reaction.scanIntervalMs}ms`,
-);
+if (!nearby) {
+  console.log(`Target Actors         : ${config.targetActors}`);
+  console.log(`Events per District   : ${config.eventsPerDistrict} (${20 * config.eventsPerDistrict} events simultanes)`);
+  console.log(`Concurrence Arrond.   : ${config.parallelDistrictBatch} par vague`);
+  console.log(`Mass Events Seed      : ${config.initialMassSeed ? `Oui (${config.massEventsCount} events)` : 'Non'}`);
+  console.log(
+    `Reactions posts       : ${reaction.likesMin}-${reaction.likesMax} likes, ${reaction.commentsMin}-${reaction.commentsMax} commentaires, scan ${reaction.scanIntervalMs}ms`,
+  );
+}
 console.log(
   `Fenetre de sommeil    : ${
     sleep.enabled ? `${sleep.startHour}h-${sleep.endHour}h (${sleep.timeZone}), vidage ${sleep.drainSec}s avant` : 'desactivee'
@@ -58,31 +60,33 @@ console.log(
       : 'desactive (ni LOCAL_CENTERS ni SIMULATOR_ADMIN_EMAIL/PASSWORD)'
   }`,
 );
-console.log(
-  `Graphe de follow      : ${
-    social.enabled
-      ? `${social.followsMin}-${social.followsMax} follows par acteur, ${Math.round(social.reciprocity * 100)}% de follow-back, ${social.concurrency} appels simultanes`
-      : 'desactive'
-  }`,
-);
-console.log(
-  `Activite de fond      : ${
-    ambient.enabled
-      ? `${ambient.actionsPerSec} actions/s (${Math.round(ambient.commentRatio * 100)}% commentaires)${
-          ambient.burstSize > 0
-            ? `, rafale de ${ambient.burstSize} toutes les ${ambient.burstIntervalMs / 60_000} min (concurrence max ${ambient.maxConcurrency})`
-            : ''
-        }`
-      : 'desactivee'
-  }`,
-);
-console.log(
-  `Followers vrais users : ${
-    realUsers.enabled && autoDiscovery
-      ? `${realUsers.followersMin}-${realUsers.followersMax} acteurs par compte reel, scan toutes les ${realUsers.scanIntervalMs / 1000}s${realUsers.includeExisting ? ', comptes existants inclus' : ''}`
-      : 'desactive (compte ADMIN requis)'
-  }`,
-);
+if (!nearby) {
+  console.log(
+    `Graphe de follow      : ${
+      social.enabled
+        ? `${social.followsMin}-${social.followsMax} follows par acteur, ${Math.round(social.reciprocity * 100)}% de follow-back, ${social.concurrency} appels simultanes`
+        : 'desactive'
+    }`,
+  );
+  console.log(
+    `Activite de fond      : ${
+      ambient.enabled
+        ? `${ambient.actionsPerSec} actions/s (${Math.round(ambient.commentRatio * 100)}% commentaires)${
+            ambient.burstSize > 0
+              ? `, rafale de ${ambient.burstSize} toutes les ${ambient.burstIntervalMs / 60_000} min (concurrence max ${ambient.maxConcurrency})`
+              : ''
+          }`
+        : 'desactivee'
+    }`,
+  );
+  console.log(
+    `Followers vrais users : ${
+      realUsers.enabled && autoDiscovery
+        ? `${realUsers.followersMin}-${realUsers.followersMax} acteurs par compte reel, scan toutes les ${realUsers.scanIntervalMs / 1000}s${realUsers.includeExisting ? ', comptes existants inclus' : ''}`
+        : 'desactive (compte ADMIN requis)'
+    }`,
+  );
+}
 console.log('====================================================');
 
 let isRunning = true;
