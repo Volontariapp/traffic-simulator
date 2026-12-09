@@ -38,3 +38,10 @@ describe('PhotoRotation', () => {
     assert.equal(new Set(all.map((p) => p.url)).size, all.length);
   });
 });
+
+describe('theme des photos', () => {
+  it('chaque modele d event a un theme de la banque photo', async () => {
+    const { generateEventBlueprint } = await import('../src/templates/event-blueprints.js');
+    for (const theme of themes) assert.equal(generateEventBlueprint(theme).theme, theme);
+  });
+});

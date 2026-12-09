@@ -2,7 +2,7 @@ import { fakerFR as faker } from '@faker-js/faker';
 import type { ApiClient, UserAuthCredentials } from '../clients/api-client.js';
 import type { ActorPool } from '../actors/actor-pool.js';
 import { OFF_GRID_DISTRICT, PARIS_DISTRICTS, getRandomLocationForDistrict, type ParisLocation } from '../geo/paris-districts.js';
-import { CURATED_THEMATIC_PHOTOS, detectTheme, type EventTheme } from '../media/photo-bank.js';
+import { CURATED_THEMATIC_PHOTOS, type EventTheme } from '../media/photo-bank.js';
 import { photoRotation } from '../media/photo-rotation.js';
 import type { MediaUploader } from '../media/uploader.js';
 import { generateEventBlueprint } from '../templates/event-blueprints.js';
@@ -125,7 +125,8 @@ export class ParisLiveEngine {
   private async startLiveEvent(location: ParisLocation, slotKey: string, slot: number): Promise<void> {
     const organizer = this.pool.pickOrganizer();
     const blueprint = generateEventBlueprint();
-    const themeKey = detectTheme(blueprint.title);
+    // Le modele connait son theme : le deviner depuis le titre se trompait ("solidaire" -> repas, "atelier" -> velo)
+    const themeKey = blueprint.theme;
 
     // Les slots d'un meme arrondissement ont chacun leur lieu : le nom du lieu suffit a les distinguer
     const eventTitle = `${blueprint.title} (${location.name})`;
