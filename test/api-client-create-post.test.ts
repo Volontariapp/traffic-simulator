@@ -26,6 +26,7 @@ describe('ApiClient.createPost', () => {
     const id = await new ApiClient('http://gw').createPost('t', {
       titles: ['Bilan : maraude, mardi 9 décembre', 'Bilan : maraude, mardi 9 décembre à 14 h 32'],
       content: CONTENT,
+      fileIds: ['f-1'],
     });
     assert.equal(id, 'post-2');
     assert.deepEqual(sent, ['Bilan : maraude, mardi 9 décembre', 'Bilan : maraude, mardi 9 décembre à 14 h 32']);
@@ -34,7 +35,7 @@ describe('ApiClient.createPost', () => {
 
   it('n envoie jamais un titre non conforme', async () => {
     const fetchMock = mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 201 }));
-    const id = await new ApiClient('http://gw').createPost('t', { titles: ['charge[1]', 'Bilan [AB12]'], content: CONTENT });
+    const id = await new ApiClient('http://gw').createPost('t', { titles: ['charge[1]', 'Bilan [AB12]'], content: CONTENT, fileIds: ['f-1'] });
     assert.equal(id, undefined);
     assert.equal(fetchMock.mock.callCount(), 0);
   });
@@ -44,8 +45,16 @@ describe('ApiClient.createPost', () => {
     const id = await new ApiClient('http://gw').createPost('t', {
       titles: ['Bilan : maraude du jour', 'Bilan : maraude du soir'],
       content: CONTENT,
+      fileIds: ['f-1'],
     });
     assert.equal(id, undefined);
     assert.equal(fetchMock.mock.callCount(), 1);
+  });
+
+  it('refuse un post sans image', async () => {
+    const fetchMock = mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 201 }));
+    const id = await new ApiClient('http://gw').createPost('t', { titles: ['Bilan : maraude du jour'], content: CONTENT });
+    assert.equal(id, undefined);
+    assert.equal(fetchMock.mock.callCount(), 0);
   });
 });

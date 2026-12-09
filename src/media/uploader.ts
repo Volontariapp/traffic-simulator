@@ -2,7 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { EntityType } from '@volontariapp/contracts';
 import { fetchWithTokenRetry, type TokenRefresher } from '../auth/token-retry.js';
+
+/** En dessous, un fichier n'est pas une vraie photo (ancienne image de secours de 1x1 pixel). */
+const MIN_PHOTO_BYTES = 2048;
 
 export class MediaUploader {
   private readonly gatewayUrl: string;
@@ -15,7 +19,14 @@ export class MediaUploader {
     this.tokenRefresher = refresher;
   }
 
-  constructor(rawGatewayUrl: string) {
+  /**
+   * @param uploadHeaders en-tetes ajoutes au seul depot presigne (Cloudflare Access devant le
+   * stockage public) ; jamais envoyes a la gateway.
+   */
+  constructor(
+    rawGatewayUrl: string,
+    private readonly uploadHeaders: Readonly<Record<string, string>> = {},
+  ) {
     const trimmed = rawGatewayUrl.replace(/\/+$/, '');
     this.gatewayUrl = trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
     this.cacheDir = join(tmpdir(), 'volontariapp-traffic-simulator-images');
@@ -42,6 +53,10 @@ export class MediaUploader {
 
     try {
       const buffer = await this.getImageBuffer(imageUrl);
+      if (!buffer) {
+        console.warn(`[MediaUploader] Photo source indisponible (${imageUrl}) : aucune image envoyee.`);
+        return undefined;
+      }
 
       // 1. Déclarer le fichier et obtenir l'URL présignée MinIO
       const { response: uploadUrlRes, token } = await fetchWithTokenRetry(
@@ -52,8 +67,9 @@ export class MediaUploader {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${bearer}`,
             },
+            // La gateway valide l'enum numerique du contrat (EntityType), pas son nom
             body: JSON.stringify({
-              entityType,
+              entityType: EntityType[entityType],
               mimeType: 'image/jpeg',
               sizeBytes: buffer.length,
               isPublic: true,
@@ -67,6 +83,7 @@ export class MediaUploader {
         if (uploadUrlRes.status === 503) {
           this.isStorageAvailable = false;
         }
+        console.warn(`[MediaUploader] upload-url refuse (${uploadUrlRes.status}) : ${(await uploadUrlRes.text()).slice(0, 200)}`);
         return undefined;
       }
 
@@ -77,6 +94,7 @@ export class MediaUploader {
       };
 
       if (!uploadData.fileId || !uploadData.uploadUrl) {
+        console.warn('[MediaUploader] upload-url sans fileId ni uploadUrl : image abandonnee.');
         return undefined;
       }
 
@@ -94,9 +112,11 @@ export class MediaUploader {
       const s3Res = await fetch(uploadData.uploadUrl, {
         method: 'POST',
         body: formData,
+        headers: { ...this.uploadHeaders },
       });
 
       if (!s3Res.ok && s3Res.status !== 204) {
+        console.warn(`[MediaUploader] Depot du fichier refuse par le stockage (${s3Res.status}).`);
         return undefined;
       }
 
@@ -114,22 +134,26 @@ export class MediaUploader {
       );
 
       if (!confirmRes.ok) {
+        console.warn(`[MediaUploader] Confirmation refusee (${confirmRes.status}) pour ${uploadData.fileId}.`);
         return undefined;
       }
 
       return uploadData.fileId;
-    } catch {
+    } catch (err) {
+      console.warn(`[MediaUploader] Erreur d'upload : ${err instanceof Error ? err.message : String(err)}`);
       return undefined;
     }
   }
 
-  private async getImageBuffer(imageUrl: string): Promise<Buffer> {
+  /** Photo reelle (cache disque, puis telechargement) ; undefined si elle est introuvable : jamais d'image factice. */
+  private async getImageBuffer(imageUrl: string): Promise<Buffer | undefined> {
     const hash = createHash('md5').update(imageUrl).digest('hex');
     const cacheFile = join(this.cacheDir, `${hash}.jpg`);
 
     if (existsSync(cacheFile)) {
       try {
-        return readFileSync(cacheFile);
+        const cached = readFileSync(cacheFile);
+        if (cached.length >= MIN_PHOTO_BYTES) return cached;
       } catch {
         // En cas d'erreur de lecture de cache, continuer
       }
@@ -144,6 +168,7 @@ export class MediaUploader {
       if (res.ok) {
         const arrayBuf = await res.arrayBuffer();
         const buf = Buffer.from(arrayBuf);
+        if (buf.length < MIN_PHOTO_BYTES) return undefined;
         try {
           writeFileSync(cacheFile, buf);
         } catch {
@@ -152,31 +177,9 @@ export class MediaUploader {
         return buf;
       }
     } catch {
-      // Échec réseau -> fallback procédural
+      // Echec reseau : pas d'image plutot qu'une image factice
     }
-
-    const fallback = this.generateFallbackJpeg();
-    try {
-      writeFileSync(cacheFile, fallback);
-    } catch {
-      // Ignorer
-    }
-    return fallback;
-  }
-
-  private generateFallbackJpeg(): Buffer {
-    return Buffer.from([
-      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00,
-      0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x08, 0x06, 0x06, 0x07, 0x06,
-      0x05, 0x08, 0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d, 0x0c, 0x0b, 0x0b,
-      0x0c, 0x19, 0x12, 0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d, 0x1a, 0x1c, 0x1c, 0x20,
-      0x24, 0x2e, 0x27, 0x20, 0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28, 0x37, 0x29, 0x2c, 0x30, 0x31,
-      0x34, 0x34, 0x34, 0x1f, 0x27, 0x39, 0x3d, 0x38, 0x32, 0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff,
-      0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00,
-      0x1f, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
-      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xbf, 0x00, 0xff, 0xd9,
-    ]);
+    return undefined;
   }
 }
 

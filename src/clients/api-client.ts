@@ -471,6 +471,10 @@ export class ApiClient {
       fileIds?: string[];
     },
   ): Promise<string | undefined> {
+    if (!payload.fileIds || payload.fileIds.length === 0) {
+      console.error('[ApiClient] Post sans image refuse avant envoi : chaque post du simulateur porte une photo.');
+      return undefined;
+    }
     const idempotencyKey = randomUUID();
     for (const title of payload.titles) {
       const issues = postIssues({ title, content: payload.content });
