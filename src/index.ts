@@ -35,7 +35,7 @@ console.log(
 console.log(
   `Mode                  : ${
     nearby
-      ? `nearby (${local.actors} comptes locaux autour des centres ; Paris, pool principal, graphe, activite de fond et reactions coupes)`
+      ? `nearby (${local.actors} comptes locaux autour des centres, qui aiment, commentent et rejoignent les events ; Paris, pool principal et graphe coupes)`
       : 'full'
   }`,
 );
@@ -46,10 +46,10 @@ if (!nearby) {
   console.log(`Events per District   : ${config.eventsPerDistrict} (${20 * config.eventsPerDistrict} events simultanes)`);
   console.log(`Concurrence Arrond.   : ${config.parallelDistrictBatch} par vague`);
   console.log(`Mass Events Seed      : ${config.initialMassSeed ? `Oui (${config.massEventsCount} events)` : 'Non'}`);
-  console.log(
-    `Reactions posts       : ${reaction.likesMin}-${reaction.likesMax} likes, ${reaction.commentsMin}-${reaction.commentsMax} commentaires, scan ${reaction.scanIntervalMs}ms`,
-  );
 }
+console.log(
+  `Reactions posts       : ${reaction.likesMin}-${reaction.likesMax} likes, ${reaction.commentsMin}-${reaction.commentsMax} commentaires, scan ${reaction.scanIntervalMs}ms`,
+);
 console.log(
   `Fenetre de sommeil    : ${
     sleep.enabled ? `${sleep.startHour}h-${sleep.endHour}h (${sleep.timeZone}), vidage ${sleep.drainSec}s avant` : 'desactivee'
@@ -63,23 +63,23 @@ console.log(
       : 'desactive (ni LOCAL_CENTERS ni SIMULATOR_ADMIN_EMAIL/PASSWORD)'
   }`,
 );
+console.log(
+  `Activite de fond      : ${
+    ambient.enabled
+      ? `${ambient.actionsPerSec} actions/s (${Math.round(ambient.commentRatio * 100)}% commentaires)${
+          ambient.burstSize > 0
+            ? `, rafale de ${ambient.burstSize} toutes les ${ambient.burstIntervalMs / 60_000} min (concurrence max ${ambient.maxConcurrency})`
+            : ''
+        }`
+      : 'desactivee'
+  }`,
+);
 if (!nearby) {
   console.log(
     `Graphe de follow      : ${
       social.enabled
         ? `${social.followsMin}-${social.followsMax} follows par acteur, ${Math.round(social.reciprocity * 100)}% de follow-back, ${social.concurrency} appels simultanes`
         : 'desactive'
-    }`,
-  );
-  console.log(
-    `Activite de fond      : ${
-      ambient.enabled
-        ? `${ambient.actionsPerSec} actions/s (${Math.round(ambient.commentRatio * 100)}% commentaires)${
-            ambient.burstSize > 0
-              ? `, rafale de ${ambient.burstSize} toutes les ${ambient.burstIntervalMs / 60_000} min (concurrence max ${ambient.maxConcurrency})`
-              : ''
-          }`
-        : 'desactivee'
     }`,
   );
   console.log(
@@ -193,11 +193,15 @@ async function bootstrap() {
     local,
   );
   const massEventsEngine = new MassEventsEngine(apiClient, actorPool);
-  const userReactionEngine = new UserReactionEngine(apiClient, actorPool, reaction);
+  // En mode nearby, les comptes locaux font tout : reactions aux posts et events des autres comptes,
+  // likes et commentaires de fond sur les posts du simulateur
+  const socialClient = nearby ? localClient : apiClient;
+  const socialPool = nearby ? localPool : actorPool;
+  const userReactionEngine = new UserReactionEngine(socialClient, socialPool, reaction);
 
   // Relations et activite de fond : graphe de follow, likes et commentaires continus, followers des vrais comptes
   const socialGraphEngine = new SocialGraphEngine(apiClient, actorPool, social);
-  const ambientEngine = new AmbientActivityEngine(apiClient, actorPool, ambient, (id) =>
+  const ambientEngine = new AmbientActivityEngine(socialClient, socialPool, ambient, (id) =>
     socialGraphEngine.followsOf(id),
   );
   const realUserFollowEngine =
@@ -363,9 +367,9 @@ async function bootstrap() {
 
   // La boucle principale tourne aussi en mode nearby : c'est elle qui gere la fenetre de sommeil
   void liveLoop();
-  if (!nearby) void reactionLoop();
+  if (!nearby || localActive) void reactionLoop();
   if (localActive) void localLoop();
-  if (!nearby && ambient.enabled) void ambientLoop();
+  if (ambient.enabled && (!nearby || localActive)) void ambientLoop();
   if (realUserFollowEngine) void realFollowLoop(realUserFollowEngine);
 }
 

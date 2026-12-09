@@ -34,7 +34,7 @@ API_GATEWAY_URL="http://localhost:3000" TICK_INTERVAL_MS=5000 yarn dev
 
 ### Light mode on a development machine (`SIMULATOR_MODE=nearby`)
 
-The full daemon logs in hundreds of accounts and keeps 60 events alive in Paris: too much for a laptop. `SIMULATOR_MODE=nearby` only runs the "local people" pool (`LOCAL_ACTORS`, 20 by default) around the given centers. The main pool, the 20 arrondissements, the mass seed, the follow graph, the background activity, the reactions to real posts and the followers of real accounts are all off. A center is required: `LOCAL_CENTERS` or the simulator ADMIN account, otherwise the daemon refuses to start.
+The full daemon logs in hundreds of accounts and keeps 60 events alive in Paris: too much for a laptop. `SIMULATOR_MODE=nearby` only runs the "local people" pool (`LOCAL_ACTORS`, 20 by default) around the given centers. These same accounts like and comment posts (background activity on simulator posts, reactions to posts of every other account) and join the events of every other account. The main pool, the 20 arrondissements, the mass seed, the follow graph and the followers of real accounts are off. Keep `AMBIENT_ACTIONS_PER_SEC` low (1 or 2) for 20 accounts. A center is required: `LOCAL_CENTERS` or the simulator ADMIN account, otherwise the daemon refuses to start.
 
 ```bash
 SIMULATOR_MODE=nearby LOCAL_CENTERS="48.8566,2.3522" API_GATEWAY_URL="https://<gateway>" yarn dev
