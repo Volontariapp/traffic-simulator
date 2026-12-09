@@ -137,6 +137,10 @@ Every post looks like one a real volunteer would write. `src/templates/post-conf
 
 `posts.title` is unique across the whole table (`UQ_posts_title` in ms-post). Opening and closing posts are titled `<lead> : <action> à <place>, <day>` (`src/templates/post-titles.ts`): uniqueness comes from the date, then the time and another lead, tried in turn when the gateway answers 409. The ramp gives each `load.NNNN` account its own title: it has at most one live post, deleted after 60 s.
 
+## Images
+
+Every simulator event has a cover and every simulator post has a photo, or they are not created: `ApiClient.createPost` refuses a post without `fileIds`, and the live engine skips an event whose cover upload failed. There is no fallback image: if the source photo cannot be downloaded, nothing is uploaded. Each failing upload step is logged (`[MediaUploader]`). The gateway expects the numeric `EntityType` of `@volontariapp/contracts` (`ENTITY_TYPE_POST = 1`, `ENTITY_TYPE_EVENT_COVER = 4`).
+
 ## Relationships, background activity and scaling up
 
 Three engines make the network look like a real community. They run in the same pod as the rest and honor the sleep window.

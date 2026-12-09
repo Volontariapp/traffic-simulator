@@ -141,6 +141,11 @@ export class ParisLiveEngine {
       'ENTITY_TYPE_EVENT_COVER',
       organizer.accessToken,
     );
+    // Jamais d'event sans image : sans cover, on n'en cree pas
+    if (!coverFileId) {
+      console.warn(`[ParisLiveEngine] Cover indisponible : event "${eventTitle}" non cree.`);
+      return;
+    }
 
     const now = new Date();
     const startAt = now.toISOString();
@@ -171,12 +176,15 @@ export class ParisLiveEngine {
       organizer.accessToken,
     );
 
-    const startPostId = await this.client.createPost(organizer.accessToken, {
-      titles: livePostTitles({ kind: 'start', subject: blueprint.title, place: location.name, at: new Date() }),
-      content: `L’équipe est en place à ${location.name} ! ${startPhotoEntry.caption}. Rejoignez-nous si vous êtes dans le coin !`,
-      eventId,
-      fileIds: startPhotoFileId ? [startPhotoFileId] : [],
-    });
+    // Jamais de post sans photo
+    const startPostId = startPhotoFileId
+      ? await this.client.createPost(organizer.accessToken, {
+          titles: livePostTitles({ kind: 'start', subject: blueprint.title, place: location.name, at: new Date() }),
+          content: `L’équipe est en place à ${location.name} ! ${startPhotoEntry.caption}. Rejoignez-nous si vous êtes dans le coin !`,
+          eventId,
+          fileIds: [startPhotoFileId],
+        })
+      : undefined;
 
     // 4. Passage en statut IN_PROGRESS (Événement en direct !)
     await this.client.changeEventState(organizer.accessToken, eventId, 'EVENT_STATE_IN_PROGRESS');
@@ -340,12 +348,14 @@ export class ParisLiveEngine {
         event.organizer.accessToken,
       );
 
-      await this.client.createPost(event.organizer.accessToken, {
-        titles: livePostTitles({ kind: 'finish', subject: event.subject, place: event.location.name, at: new Date() }),
-        content: `Un immense bravo à tous les bénévoles mobilisés ! ${finishPhotoEntry.caption}. À très vite pour la prochaine édition !`,
-        eventId: event.eventId,
-        fileIds: finishPhotoFileId ? [finishPhotoFileId] : [],
-      });
+      if (finishPhotoFileId) {
+        await this.client.createPost(event.organizer.accessToken, {
+          titles: livePostTitles({ kind: 'finish', subject: event.subject, place: event.location.name, at: new Date() }),
+          content: `Un immense bravo à tous les bénévoles mobilisés ! ${finishPhotoEntry.caption}. À très vite pour la prochaine édition !`,
+          eventId: event.eventId,
+          fileIds: [finishPhotoFileId],
+        });
+      }
     }
 
     // 3. Passage en statut FINISHED (clôture officielle et attribution des scores)
