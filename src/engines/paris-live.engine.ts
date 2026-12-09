@@ -2,7 +2,8 @@ import { fakerFR as faker } from '@faker-js/faker';
 import type { ApiClient, UserAuthCredentials } from '../clients/api-client.js';
 import type { ActorPool } from '../actors/actor-pool.js';
 import { OFF_GRID_DISTRICT, PARIS_DISTRICTS, getRandomLocationForDistrict, type ParisLocation } from '../geo/paris-districts.js';
-import { CURATED_THEMATIC_PHOTOS, detectTheme } from '../media/photo-bank.js';
+import { CURATED_THEMATIC_PHOTOS, detectTheme, type EventTheme } from '../media/photo-bank.js';
+import { photoRotation } from '../media/photo-rotation.js';
 import type { MediaUploader } from '../media/uploader.js';
 import { generateEventBlueprint } from '../templates/event-blueprints.js';
 import { livePostTitles } from '../templates/post-titles.js';
@@ -125,7 +126,6 @@ export class ParisLiveEngine {
     const organizer = this.pool.pickOrganizer();
     const blueprint = generateEventBlueprint();
     const themeKey = detectTheme(blueprint.title);
-    const thematic = CURATED_THEMATIC_PHOTOS[themeKey];
 
     // Les slots d'un meme arrondissement ont chacun leur lieu : le nom du lieu suffit a les distinguer
     const eventTitle = `${blueprint.title} (${location.name})`;
@@ -135,7 +135,7 @@ export class ParisLiveEngine {
     );
 
     // 1. Cover photo réaliste
-    const coverEntry = faker.helpers.arrayElement(thematic.coverPhotos);
+    const coverEntry = photoRotation.pickFor(themeKey, 'cover');
     const coverFileId = await this.uploader.uploadImage(
       coverEntry.url,
       'ENTITY_TYPE_EVENT_COVER',
@@ -169,7 +169,7 @@ export class ParisLiveEngine {
     }
 
     // 3. Post d'ouverture avec photo réaliste au début de l'event
-    const startPhotoEntry = faker.helpers.arrayElement(thematic.startPostPhotos);
+    const startPhotoEntry = photoRotation.pickFor(themeKey, 'start');
     const startPhotoFileId = await this.uploader.uploadImage(
       startPhotoEntry.url,
       'ENTITY_TYPE_POST',
@@ -341,7 +341,7 @@ export class ParisLiveEngine {
 
     // 2. Post de fin avec photo de bilan réaliste
     if (thematic) {
-      const finishPhotoEntry = faker.helpers.arrayElement(thematic.finishPostPhotos);
+      const finishPhotoEntry = photoRotation.pickFor(event.theme as EventTheme, 'finish');
       const finishPhotoFileId = await this.uploader.uploadImage(
         finishPhotoEntry.url,
         'ENTITY_TYPE_POST',
