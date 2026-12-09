@@ -141,6 +141,8 @@ Every post looks like one a real volunteer would write. `src/templates/post-conf
 
 Every simulator event has a cover and every simulator post has a photo, or they are not created: `ApiClient.createPost` refuses a post without `fileIds`, and the live engine skips an event whose cover upload failed. There is no fallback image: if the source photo cannot be downloaded, nothing is uploaded. Each failing upload step is logged (`[MediaUploader]`). The photo store sits behind Cloudflare Access: set `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` (together) and they are sent on the presigned upload only, never to the gateway. The gateway expects the numeric `EntityType` of `@volontariapp/contracts` (`ENTITY_TYPE_POST = 1`, `ENTITY_TYPE_EVENT_COVER = 4`).
 
+Photos rotate across the whole process (`src/media/photo-rotation.ts`): the least recently used photo of the theme is picked, so two nearby posts or events never share an image while the theme has others. Each theme has its own cover, opening and closing photos plus a gallery of verified Pexels photos (`src/media/photo-gallery.ts`).
+
 ## Relationships, background activity and scaling up
 
 Three engines make the network look like a real community. They run in the same pod as the rest and honor the sleep window.
