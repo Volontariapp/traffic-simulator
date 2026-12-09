@@ -8,6 +8,7 @@ import { runRamp } from '../src/load/load-runner.js';
 import { buildLoadConfig } from './factories/load-config.factory.js';
 import { FakeClock } from './mocks/load-deps.mock.js';
 import { buildActor, buildActors } from './factories/actor.factory.js';
+import { postIssues } from '../src/templates/post-conformity.js';
 
 const OK: LoadResponse = { status: 201, ms: 10, timedOut: false };
 const DONE: LoadResponse = { status: 200, ms: 10, timedOut: false };
@@ -159,6 +160,22 @@ describe('WritePlanner', () => {
     assert.deepEqual([remove.method, remove.path, remove.token], ['DELETE', '/posts/p-1', 'load-token-0']);
     writes.observe(remove, DONE);
     assert.deepEqual(writes.stats(), { posts: 0, comments: 0, pending: 0 });
+  });
+
+  it('cycle de post : titre conforme propre au compte, change apres un 409', () => {
+    const { writes } = planner();
+    const bodyOf = (target: { body?: unknown }) => target.body as { title: string; content: string };
+    const first = writes.build('post-cycle', seq(0));
+    const other = writes.build('post-cycle', seq(0.5));
+    assert.deepEqual(postIssues(bodyOf(first)), []);
+    assert.notEqual(bodyOf(first).title, bodyOf(other).title);
+
+    writes.observe(first, { status: 409, ms: 10, timedOut: false });
+    const retry = writes.build('post-cycle', seq(0));
+    assert.equal(retry.token, first.token);
+    assert.notEqual(bodyOf(retry).title, bodyOf(first).title);
+    assert.notEqual(bodyOf(retry).title, bodyOf(other).title);
+    assert.deepEqual(postIssues(bodyOf(retry)), []);
   });
 });
 

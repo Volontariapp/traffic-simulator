@@ -73,7 +73,18 @@ export interface RealUsersConfig {
   includeExisting: boolean;
 }
 
+/**
+ * `full` : tout le simulateur (pool principal, 20 arrondissements, graphe, activite de fond).
+ * `nearby` : seulement les comptes locaux (20 par defaut) qui animent les alentours des centres,
+ * pour tourner sur un poste de developpement sans le saturer.
+ */
+export type SimulatorMode = 'full' | 'nearby';
+
+/** Taille du pool local par defaut en mode `nearby`. */
+export const NEARBY_DEFAULT_ACTORS = 20;
+
 export interface SimulatorConfig {
+  mode: SimulatorMode;
   apiGatewayUrl: string;
   tickIntervalMs: number;
   eventLifespanSec: number;
@@ -139,7 +150,24 @@ function readRange(env: Env, minKey: string, maxKey: string, minFallback: number
   return { min, max };
 }
 
+function readMode(env: Env): SimulatorMode {
+  const raw = env.SIMULATOR_MODE?.trim().toLowerCase() || 'full';
+  if (raw !== 'full' && raw !== 'nearby') {
+    throw new Error(`Variable SIMULATOR_MODE invalide : "${raw}" (full ou nearby attendu)`);
+  }
+  return raw;
+}
+
 export function loadConfig(env: Env = process.env): SimulatorConfig {
+  const mode = readMode(env);
+  const centers = parseLocalCenters(env.LOCAL_CENTERS);
+  const adminEmail = env.SIMULATOR_ADMIN_EMAIL?.trim() || undefined;
+  const adminPassword = env.SIMULATOR_ADMIN_PASSWORD || undefined;
+  if (mode === 'nearby' && centers.length === 0 && !(adminEmail && adminPassword)) {
+    throw new Error(
+      'SIMULATOR_MODE=nearby sans centre : donner LOCAL_CENTERS="lat,lng" ou SIMULATOR_ADMIN_EMAIL et SIMULATOR_ADMIN_PASSWORD',
+    );
+  }
   const likes = readRange(env, 'POST_LIKES_MIN', 'POST_LIKES_MAX', 12, 25);
   const comments = readRange(env, 'POST_COMMENTS_MIN', 'POST_COMMENTS_MAX', 4, 8);
 
@@ -159,6 +187,7 @@ export function loadConfig(env: Env = process.env): SimulatorConfig {
   }
 
   return {
+    mode,
     apiGatewayUrl: env.API_GATEWAY_URL || 'http://localhost:3000',
     tickIntervalMs: readInt(env, 'TICK_INTERVAL_MS', 8000, 100),
     eventLifespanSec: readInt(env, 'EVENT_LIFESPAN_SEC', 180, 1),
@@ -187,8 +216,8 @@ export function loadConfig(env: Env = process.env): SimulatorConfig {
       drainSec: readInt(env, 'SLEEP_DRAIN_SEC', 300, 0),
     },
     local: {
-      centers: parseLocalCenters(env.LOCAL_CENTERS),
-      actors: readInt(env, 'LOCAL_ACTORS', 40, 5),
+      centers,
+      actors: readInt(env, 'LOCAL_ACTORS', mode === 'nearby' ? NEARBY_DEFAULT_ACTORS : 40, 5),
       radiusMeters: readInt(env, 'LOCAL_RADIUS_METERS', 2000, 100),
       intervalMs: readInt(env, 'LOCAL_EVENTS_INTERVAL_SEC', 300, 10) * 1000,
       eventsMin: localEvents.min,
@@ -196,8 +225,8 @@ export function loadConfig(env: Env = process.env): SimulatorConfig {
       eventLifespanSec: readInt(env, 'LOCAL_EVENT_LIFESPAN_SEC', 900, 1),
       geocoderUserAgent: env.LOCAL_GEOCODER_USER_AGENT?.trim() || 'VolontariApp-TrafficSimulator/1.0',
       maxCenters: readInt(env, 'LOCAL_MAX_CENTERS', 10, 1),
-      adminEmail: env.SIMULATOR_ADMIN_EMAIL?.trim() || undefined,
-      adminPassword: env.SIMULATOR_ADMIN_PASSWORD || undefined,
+      adminEmail,
+      adminPassword,
       activeMaxAgeMinutes: readInt(env, 'LOCAL_ACTIVE_MAX_AGE_MIN', 30, 1),
     },
     social: {

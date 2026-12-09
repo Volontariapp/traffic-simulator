@@ -3,6 +3,8 @@ import type { UserAuthCredentials } from '../../clients/api-client.js';
 import type { LoadResponse } from '../load-http.js';
 import type { LoadTarget } from '../load-request.js';
 import type { AppWriteRoute } from './app-profile.js';
+import { assertConformPost } from '../../templates/post-conformity.js';
+import { LOAD_POST_CONTENT, LOAD_POST_TITLE_CAPACITY, loadPostTitle } from '../../templates/post-titles.js';
 
 /** Ecritures executables. Position et creation d'event restent exclues (decision du 2026-11-09). */
 export const EXECUTABLE_WRITES = [
@@ -102,9 +104,20 @@ export class WritePlanner {
   private readonly pending = new Set<string>();
   private readonly ops = new Map<LoadTarget, Op>();
   private readonly nowMs: () => number;
+  /** Rang de chaque compte load : donne a son post un titre propre, donc unique. */
+  private readonly actorIndex = new Map<string, number>();
+  /**
+   * Generation du titre de chaque compte, avancee sur un 409 : un post cree cote serveur mais
+   * perdu cote client (delai depasse) garde son titre, le compte passe au suivant.
+   */
+  private readonly titleGeneration = new Map<string, number>();
 
   constructor(private readonly options: WritePlannerOptions) {
     if (options.loadActors.length < 2) throw new Error('Pool de charge insuffisant : 2 comptes au moins');
+    if (options.loadActors.length > LOAD_POST_TITLE_CAPACITY) {
+      throw new Error(`Pool de charge trop grand : ${LOAD_POST_TITLE_CAPACITY} comptes au plus (titres de post)`);
+    }
+    options.loadActors.forEach((actor, index) => this.actorIndex.set(actor.id, index));
     if (options.fixtureEvents.length === 0) throw new Error('Aucun event de fixture : lancer yarn load:setup');
     this.nowMs = options.nowMs ?? (() => Date.now());
   }
@@ -163,6 +176,7 @@ export class WritePlanner {
       case 'post-create': {
         const id = ok ? createdId(response.body) : undefined;
         if (id) this.posts.set(id, { id, authorId: op.actorId, createdAt: this.nowMs() });
+        if (status === 409) this.titleGeneration.set(op.actorId, (this.titleGeneration.get(op.actorId) ?? 0) + 1);
         return;
       }
       case 'post-delete':
@@ -184,6 +198,14 @@ export class WritePlanner {
     this.ops.set(target, op);
     if (op.kind !== 'none') this.pending.add(op.pending);
     return target;
+  }
+
+  /** Indices `rang + generation * taille du pool` : jamais le meme titre pour deux comptes. */
+  private postTitleFor(actorId: string): string {
+    const size = this.options.loadActors.length;
+    const generations = Math.floor(LOAD_POST_TITLE_CAPACITY / size);
+    const generation = (this.titleGeneration.get(actorId) ?? 0) % generations;
+    return loadPostTitle((this.actorIndex.get(actorId) ?? 0) + generation * size);
   }
 
   private actor(rng: () => number): UserAuthCredentials {
@@ -276,6 +298,8 @@ export class WritePlanner {
         );
       }
       if (own) continue;
+      const title = this.postTitleFor(actor.id);
+      assertConformPost({ title, content: LOAD_POST_CONTENT });
       return this.track(
         {
           route: 'post-cycle',
@@ -284,8 +308,8 @@ export class WritePlanner {
           token: actor.accessToken,
           harvest: true,
           body: {
-            title: `Petit retour d'action ${randomUUID().slice(0, 8)}`,
-            content: 'Belle matinee avec l equipe, merci a toutes et tous.',
+            title,
+            content: LOAD_POST_CONTENT,
             fileIds: [],
             idempotencyKey: randomUUID(),
           },

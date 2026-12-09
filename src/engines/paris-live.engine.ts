@@ -5,6 +5,7 @@ import { OFF_GRID_DISTRICT, PARIS_DISTRICTS, getRandomLocationForDistrict, type 
 import { CURATED_THEMATIC_PHOTOS, detectTheme } from '../media/photo-bank.js';
 import type { MediaUploader } from '../media/uploader.js';
 import { generateEventBlueprint } from '../templates/event-blueprints.js';
+import { livePostTitles } from '../templates/post-titles.js';
 
 interface ActiveDistrictEvent {
   district: number;
@@ -12,6 +13,8 @@ interface ActiveDistrictEvent {
   location: ParisLocation;
   eventId: string;
   title: string;
+  /** Titre du modele d'action, sans lieu : sujet des titres de post. */
+  subject: string;
   organizer: UserAuthCredentials;
   startedAt: number; // timestamp ms
   durationMs: number;
@@ -124,8 +127,8 @@ export class ParisLiveEngine {
     const themeKey = detectTheme(blueprint.title);
     const thematic = CURATED_THEMATIC_PHOTOS[themeKey];
 
-    const slotSuffix = slot === 1 ? '' : ` [Site ${slot}]`;
-    const eventTitle = `${blueprint.title} (${location.name})${slotSuffix}`;
+    // Les slots d'un meme arrondissement ont chacun leur lieu : le nom du lieu suffit a les distinguer
+    const eventTitle = `${blueprint.title} (${location.name})`;
 
     console.log(
       `[ParisLiveEngine] 🚀 Démarrage event [${location.postalCode} | Slot ${slot}/${this.eventsPerDistrict}] : "${eventTitle}" (Orga: ${organizer.pseudo})`,
@@ -168,9 +171,8 @@ export class ParisLiveEngine {
       organizer.accessToken,
     );
 
-    const uniqueCode = faker.string.alphanumeric(4).toUpperCase();
     const startPostId = await this.client.createPost(organizer.accessToken, {
-      title: `C’est parti : ${blueprint.title} (${location.name}) [${uniqueCode}]`,
+      titles: livePostTitles({ kind: 'start', subject: blueprint.title, place: location.name, at: new Date() }),
       content: `L’équipe est en place à ${location.name} ! ${startPhotoEntry.caption}. Rejoignez-nous si vous êtes dans le coin !`,
       eventId,
       fileIds: startPhotoFileId ? [startPhotoFileId] : [],
@@ -222,6 +224,7 @@ export class ParisLiveEngine {
       location,
       eventId,
       title: eventTitle,
+      subject: blueprint.title,
       organizer,
       startedAt: Date.now(),
       durationMs: durationVarianceSec * 1000,
@@ -337,9 +340,8 @@ export class ParisLiveEngine {
         event.organizer.accessToken,
       );
 
-      const finishCode = faker.string.alphanumeric(4).toUpperCase();
       await this.client.createPost(event.organizer.accessToken, {
-        title: `Bilan : ${event.title} [${finishCode}]`,
+        titles: livePostTitles({ kind: 'finish', subject: event.subject, place: event.location.name, at: new Date() }),
         content: `Un immense bravo à tous les bénévoles mobilisés ! ${finishPhotoEntry.caption}. À très vite pour la prochaine édition !`,
         eventId: event.eventId,
         fileIds: finishPhotoFileId ? [finishPhotoFileId] : [],
