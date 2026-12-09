@@ -86,6 +86,8 @@ export const NEARBY_DEFAULT_ACTORS = 20;
 export interface SimulatorConfig {
   mode: SimulatorMode;
   apiGatewayUrl: string;
+  /** En-tetes du depot presigne des photos (jeton Cloudflare Access), vides sinon. */
+  storageUploadHeaders: Record<string, string>;
   tickIntervalMs: number;
   eventLifespanSec: number;
   targetActors: number;
@@ -186,8 +188,16 @@ export function loadConfig(env: Env = process.env): SimulatorConfig {
     throw new Error(`Variable SLEEP_TIMEZONE invalide : "${timeZone}"`);
   }
 
+  const cfId = env.CF_ACCESS_CLIENT_ID?.trim();
+  const cfSecret = env.CF_ACCESS_CLIENT_SECRET?.trim();
+  if (Boolean(cfId) !== Boolean(cfSecret)) {
+    throw new Error('CF_ACCESS_CLIENT_ID et CF_ACCESS_CLIENT_SECRET vont ensemble');
+  }
+
   return {
     mode,
+    storageUploadHeaders:
+      cfId && cfSecret ? { 'CF-Access-Client-Id': cfId, 'CF-Access-Client-Secret': cfSecret } : {},
     apiGatewayUrl: env.API_GATEWAY_URL || 'http://localhost:3000',
     tickIntervalMs: readInt(env, 'TICK_INTERVAL_MS', 8000, 100),
     eventLifespanSec: readInt(env, 'EVENT_LIFESPAN_SEC', 180, 1),

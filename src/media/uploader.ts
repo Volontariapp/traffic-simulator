@@ -19,7 +19,14 @@ export class MediaUploader {
     this.tokenRefresher = refresher;
   }
 
-  constructor(rawGatewayUrl: string) {
+  /**
+   * @param uploadHeaders en-tetes ajoutes au seul depot presigne (Cloudflare Access devant le
+   * stockage public) ; jamais envoyes a la gateway.
+   */
+  constructor(
+    rawGatewayUrl: string,
+    private readonly uploadHeaders: Readonly<Record<string, string>> = {},
+  ) {
     const trimmed = rawGatewayUrl.replace(/\/+$/, '');
     this.gatewayUrl = trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
     this.cacheDir = join(tmpdir(), 'volontariapp-traffic-simulator-images');
@@ -105,6 +112,7 @@ export class MediaUploader {
       const s3Res = await fetch(uploadData.uploadUrl, {
         method: 'POST',
         body: formData,
+        headers: { ...this.uploadHeaders },
       });
 
       if (!s3Res.ok && s3Res.status !== 204) {

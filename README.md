@@ -139,7 +139,7 @@ Every post looks like one a real volunteer would write. `src/templates/post-conf
 
 ## Images
 
-Every simulator event has a cover and every simulator post has a photo, or they are not created: `ApiClient.createPost` refuses a post without `fileIds`, and the live engine skips an event whose cover upload failed. There is no fallback image: if the source photo cannot be downloaded, nothing is uploaded. Each failing upload step is logged (`[MediaUploader]`). The gateway expects the numeric `EntityType` of `@volontariapp/contracts` (`ENTITY_TYPE_POST = 1`, `ENTITY_TYPE_EVENT_COVER = 4`).
+Every simulator event has a cover and every simulator post has a photo, or they are not created: `ApiClient.createPost` refuses a post without `fileIds`, and the live engine skips an event whose cover upload failed. There is no fallback image: if the source photo cannot be downloaded, nothing is uploaded. Each failing upload step is logged (`[MediaUploader]`). The photo store sits behind Cloudflare Access: set `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` (together) and they are sent on the presigned upload only, never to the gateway. The gateway expects the numeric `EntityType` of `@volontariapp/contracts` (`ENTITY_TYPE_POST = 1`, `ENTITY_TYPE_EVENT_COVER = 4`).
 
 ## Relationships, background activity and scaling up
 

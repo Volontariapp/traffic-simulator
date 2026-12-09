@@ -30,6 +30,9 @@ console.log('Volontariapp Live Traffic Simulator (Daemon)');
 console.log('====================================================');
 console.log(`API Gateway URL       : ${config.apiGatewayUrl}`);
 console.log(
+  `Depot des photos      : ${Object.keys(config.storageUploadHeaders).length > 0 ? 'avec jeton Cloudflare Access' : 'sans jeton'}`,
+);
+console.log(
   `Mode                  : ${
     nearby
       ? `nearby (${local.actors} comptes locaux autour des centres ; Paris, pool principal, graphe, activite de fond et reactions coupes)`
@@ -105,7 +108,7 @@ async function waitWhileRunning(ms: number): Promise<void> {
 
 async function bootstrap() {
   const apiClient = new ApiClient(config.apiGatewayUrl);
-  const mediaUploader = new MediaUploader(config.apiGatewayUrl);
+  const mediaUploader = new MediaUploader(config.apiGatewayUrl, config.storageUploadHeaders);
   // Le pool principal ecarte les pseudos des acteurs locaux : indispensable au-dela de 1000 acteurs
   const actorPool = new ActorPool(apiClient, 800, { reservedPseudos: reservedLocalPseudos() });
   mediaUploader.setTokenRefresher((staleToken) => actorPool.renewSession(staleToken));
@@ -132,7 +135,7 @@ async function bootstrap() {
   // 1 bis. Pool des "gens du coin" : client API propre (un seul rafraichisseur de token par client)
   const localEnabled = local.centers.length > 0 || autoDiscovery;
   const localClient = new ApiClient(config.apiGatewayUrl);
-  const localUploader = new MediaUploader(config.apiGatewayUrl);
+  const localUploader = new MediaUploader(config.apiGatewayUrl, config.storageUploadHeaders);
   const localPool = new ActorPool(localClient, 800, {
     emailFor: localEmailForIndex,
     seedOffset: LOCAL_SEED_OFFSET,

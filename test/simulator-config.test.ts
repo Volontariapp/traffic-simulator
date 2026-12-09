@@ -162,4 +162,13 @@ describe('loadConfig', () => {
   it('refuse un mode inconnu', () => {
     assert.throws(() => loadConfig({ SIMULATOR_MODE: 'light' }), /SIMULATOR_MODE/);
   });
+
+  it('jeton Cloudflare Access du depot des photos : les deux valeurs ou aucune', () => {
+    assert.deepEqual(loadConfig({}).storageUploadHeaders, {});
+    assert.deepEqual(loadConfig({ CF_ACCESS_CLIENT_ID: 'id', CF_ACCESS_CLIENT_SECRET: 's' }).storageUploadHeaders, {
+      'CF-Access-Client-Id': 'id',
+      'CF-Access-Client-Secret': 's',
+    });
+    assert.throws(() => loadConfig({ CF_ACCESS_CLIENT_ID: 'id' }), /vont ensemble/);
+  });
 });
