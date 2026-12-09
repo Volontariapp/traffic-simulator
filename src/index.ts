@@ -22,11 +22,20 @@ import { getSleepPhase } from './schedule/sleep-window.js';
 
 const config = loadConfig();
 const { sleep, reaction, local, social, ambient, realUsers } = config;
+/** Mode leger : seuls les comptes locaux tournent, autour des centres (voir SIMULATOR_MODE). */
+const nearby = config.mode === 'nearby';
 
 console.log('====================================================');
 console.log('Volontariapp Live Traffic Simulator (Daemon)');
 console.log('====================================================');
 console.log(`API Gateway URL       : ${config.apiGatewayUrl}`);
+console.log(
+  `Mode                  : ${
+    nearby
+      ? `nearby (${local.actors} comptes locaux autour des centres ; Paris, pool principal, graphe, activite de fond et reactions coupes)`
+      : 'full'
+  }`,
+);
 console.log(`Tick Interval         : ${config.tickIntervalMs}ms`);
 console.log(`Event Lifespan        : ${config.eventLifespanSec}s`);
 console.log(`Target Actors         : ${config.targetActors}`);
@@ -106,10 +115,12 @@ async function bootstrap() {
     if (!isRunning) return;
   }
 
-  // 1. Initialiser le pool d'acteurs virtuels
-  await actorPool.initialize(config.targetActors, config.actorBatchPauseMs, config.forceIdentitySync);
+  // 1. Initialiser le pool d'acteurs virtuels (aucun compte principal en mode nearby)
+  if (!nearby) {
+    await actorPool.initialize(config.targetActors, config.actorBatchPauseMs, config.forceIdentitySync);
+  }
 
-  if (actorPool.getAllActors().length === 0) {
+  if (!nearby && actorPool.getAllActors().length === 0) {
     console.error('Echec initialisation : aucun acteur n’a pu etre cree. Verifiez que api-gateway est demarre.');
     process.exit(1);
   }
@@ -128,6 +139,10 @@ async function bootstrap() {
   if (localEnabled) {
     await localPool.initialize(local.actors, config.actorBatchPauseMs, config.forceIdentitySync);
     if (localPool.getAllActors().length === 0) {
+      if (nearby) {
+        console.error('Echec initialisation des acteurs locaux : rien a faire en mode nearby. Verifiez que api-gateway est demarre.');
+        process.exit(1);
+      }
       console.error('Echec initialisation des acteurs locaux : la fonction reste inactive.');
     }
     // Leurs posts et events ne sont pas ceux de vrais utilisateurs : aucune reaction automatique dessus
@@ -179,7 +194,7 @@ async function bootstrap() {
     socialGraphEngine.followsOf(id),
   );
   const realUserFollowEngine =
-    realUsers.enabled && local.adminEmail && local.adminPassword
+    !nearby && realUsers.enabled && local.adminEmail && local.adminPassword
       ? new RealUserFollowEngine(apiClient, actorPool, realUsers, {
           email: local.adminEmail,
           password: local.adminPassword,
@@ -187,11 +202,13 @@ async function bootstrap() {
       : undefined;
 
   // Renouvellement preventif des sessions : pas d'appel API pendant la fenetre de sommeil
-  actorPool.startTokenKeepAlive({
-    intervalMs: config.tokenCheckIntervalMs,
-    marginMs: config.tokenRefreshAheadMs,
-    canRun: () => getSleepPhase(new Date(), sleep) !== 'asleep',
-  });
+  if (!nearby) {
+    actorPool.startTokenKeepAlive({
+      intervalMs: config.tokenCheckIntervalMs,
+      marginMs: config.tokenRefreshAheadMs,
+      canRun: () => getSleepPhase(new Date(), sleep) !== 'asleep',
+    });
+  }
   if (localActive) {
     localPool.startTokenKeepAlive({
       intervalMs: config.tokenCheckIntervalMs,
@@ -201,7 +218,7 @@ async function bootstrap() {
   }
 
   // 3. Peuplement initial de masse si active
-  if (config.initialMassSeed) {
+  if (!nearby && config.initialMassSeed) {
     await massEventsEngine.seedMassEvents(config.massEventsCount);
   }
 
@@ -209,7 +226,7 @@ async function bootstrap() {
 
   // 3 bis. Graphe de follow : plan en memoire tout de suite (il oriente l'activite de fond),
   // ecriture en arriere-plan pour ne pas retarder le demarrage des boucles
-  if (social.enabled) {
+  if (!nearby && social.enabled) {
     const planned = socialGraphEngine.prepare();
     console.log(`[SocialGraph] Plan de ${planned} liens pour ${actorPool.getAllActors().length} acteurs.`);
     void socialGraphEngine
@@ -227,7 +244,11 @@ async function bootstrap() {
   }
 
   // 4. Boucles independantes : les arrondissements (lente) et la reaction sociale (rapide)
-  console.log('\nDemarrage de la boucle temps reel (20 arrondissements de Paris + ecoute sociale)...');
+  console.log(
+    nearby
+      ? '\nDemarrage de la boucle des events autour des centres (mode nearby)...'
+      : '\nDemarrage de la boucle temps reel (20 arrondissements de Paris + ecoute sociale)...',
+  );
 
   const liveLoop = async () => {
     while (isRunning) {
@@ -249,16 +270,17 @@ async function bootstrap() {
       if (wasAsleep) {
         wasAsleep = false;
         console.log('[Daemon] Reveil : rafraichissement des sessions.');
-        await actorPool.refreshAllTokens();
+        if (!nearby) await actorPool.refreshAllTokens();
         if (localActive) await localPool.refreshAllTokens();
       }
 
-      parisLiveEngine.setSpawnEnabled(phase === 'awake');
-
-      try {
-        await parisLiveEngine.tick();
-      } catch (err) {
-        console.error('[Daemon] Erreur dans la boucle des arrondissements :', err instanceof Error ? err.message : String(err));
+      if (!nearby) {
+        parisLiveEngine.setSpawnEnabled(phase === 'awake');
+        try {
+          await parisLiveEngine.tick();
+        } catch (err) {
+          console.error('[Daemon] Erreur dans la boucle des arrondissements :', err instanceof Error ? err.message : String(err));
+        }
       }
       await waitWhileRunning(config.tickIntervalMs);
     }
@@ -332,10 +354,11 @@ async function bootstrap() {
     console.log('[Daemon] Boucle des events locaux arretee.');
   };
 
+  // La boucle principale tourne aussi en mode nearby : c'est elle qui gere la fenetre de sommeil
   void liveLoop();
-  void reactionLoop();
+  if (!nearby) void reactionLoop();
   if (localActive) void localLoop();
-  if (ambient.enabled) void ambientLoop();
+  if (!nearby && ambient.enabled) void ambientLoop();
   if (realUserFollowEngine) void realFollowLoop(realUserFollowEngine);
 }
 

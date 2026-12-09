@@ -122,3 +122,8 @@ export function generateEventBlueprint(preferredTheme?: EventTheme): EventBluepr
   };
 }
 
+
+/** Tous les titres de modele, tous themes confondus (sujets des titres de post). */
+export function allBlueprintTitles(): string[] {
+  return Object.values(TEMPLATES).flatMap((data) => data.titles);
+}

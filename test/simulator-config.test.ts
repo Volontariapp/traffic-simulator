@@ -138,4 +138,28 @@ describe('loadConfig', () => {
     assert.throws(() => loadConfig({ SOCIAL_FOLLOWS_MIN: '20', SOCIAL_FOLLOWS_MAX: '5' }), /SOCIAL_FOLLOWS_MAX/);
     assert.throws(() => loadConfig({ REAL_FOLLOWERS_MIN: '9', REAL_FOLLOWERS_MAX: '3' }), /REAL_FOLLOWERS_MAX/);
   });
+
+  it('mode full par defaut, 40 comptes locaux', () => {
+    const config = loadConfig({});
+    assert.equal(config.mode, 'full');
+    assert.equal(config.local.actors, 40);
+  });
+
+  it('mode nearby : 20 comptes locaux par defaut, surchargeables', () => {
+    const config = loadConfig({ SIMULATOR_MODE: 'nearby', LOCAL_CENTERS: '48.85,2.35' });
+    assert.equal(config.mode, 'nearby');
+    assert.equal(config.local.actors, 20);
+    assert.equal(loadConfig({ SIMULATOR_MODE: 'nearby', LOCAL_CENTERS: '48.85,2.35', LOCAL_ACTORS: '10' }).local.actors, 10);
+  });
+
+  it('mode nearby sans centre ni compte admin : refuse de demarrer', () => {
+    assert.throws(() => loadConfig({ SIMULATOR_MODE: 'nearby' }), /LOCAL_CENTERS/);
+    assert.doesNotThrow(() =>
+      loadConfig({ SIMULATOR_MODE: 'nearby', SIMULATOR_ADMIN_EMAIL: 'a@b.c', SIMULATOR_ADMIN_PASSWORD: 'x' }),
+    );
+  });
+
+  it('refuse un mode inconnu', () => {
+    assert.throws(() => loadConfig({ SIMULATOR_MODE: 'light' }), /SIMULATOR_MODE/);
+  });
 });

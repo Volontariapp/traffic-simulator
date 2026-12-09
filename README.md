@@ -32,6 +32,16 @@ API_GATEWAY_URL="http://localhost:3000" TICK_INTERVAL_MS=5000 yarn dev
 | `yarn typecheck` | Type-checks sources and tests |
 | `yarn format` | Prettier on `src/` |
 
+### Light mode on a development machine (`SIMULATOR_MODE=nearby`)
+
+The full daemon logs in hundreds of accounts and keeps 60 events alive in Paris: too much for a laptop. `SIMULATOR_MODE=nearby` only runs the "local people" pool (`LOCAL_ACTORS`, 20 by default) around the given centers. The main pool, the 20 arrondissements, the mass seed, the follow graph, the background activity, the reactions to real posts and the followers of real accounts are all off. A center is required: `LOCAL_CENTERS` or the simulator ADMIN account, otherwise the daemon refuses to start.
+
+```bash
+SIMULATOR_MODE=nearby LOCAL_CENTERS="48.8566,2.3522" API_GATEWAY_URL="https://<gateway>" yarn dev
+```
+
+Against a local backend (`NODE_ENV=local`), events get no coordinates (see below): they exist but do not show up around you on the map.
+
 ### Tests
 
 ```bash
@@ -104,11 +114,12 @@ So that a real user sees activity near them, wherever they are, the simulator cr
 
 | Variable | Default | Role |
 | :--- | :--- | :--- |
+| `SIMULATOR_MODE` | `full` | `full`: whole simulator; `nearby`: only the local pool around the centers (light mode) |
 | `SIMULATOR_ADMIN_EMAIL` / `SIMULATOR_ADMIN_PASSWORD` | empty | Simulator ADMIN account (secret): enables reading positions |
 | `LOCAL_CENTERS` | empty | Fixed centers `lat,lng;lat,lng` |
 | `LOCAL_MAX_CENTERS` | `10` | Maximum centers per wave |
 | `LOCAL_ACTIVE_MAX_AGE_MIN` | `30` | Maximum age of a position considered active |
-| `LOCAL_ACTORS` | `40` | "Local people" accounts, on top of `TARGET_ACTORS` |
+| `LOCAL_ACTORS` | `40` (`20` in `nearby` mode) | "Local people" accounts, on top of `TARGET_ACTORS` |
 | `LOCAL_RADIUS_METERS` | `2000` | Radius around each center |
 | `LOCAL_EVENTS_INTERVAL_SEC` | `300` | Delay between two waves |
 | `LOCAL_EVENTS_MIN` / `LOCAL_EVENTS_MAX` | `1` / `2` | Events per wave and per center |
@@ -116,6 +127,15 @@ So that a real user sees activity near them, wherever they are, the simulator cr
 | `LOCAL_GEOCODER_USER_AGENT` | `VolontariApp-TrafficSimulator/1.0` | User-Agent sent to Nominatim |
 
 Locally (`NODE_ENV=local`), `post-processor-event` skips geocoding: events then have no coordinates.
+
+## Post titles
+
+Every post looks like one a real volunteer would write. `src/templates/post-conformity.ts` holds the rules, and `ApiClient.createPost` and the ramp's `post-cycle` both go through them, so a non-conforming post is never sent:
+
+- title of 3 to 100 characters, text of 10 to 1000 (the bounds of the nativapp form);
+- no square brackets or other technical characters (`[ ] { } < > # _`), no random code (a word mixing at least two letters and two digits, such as `AB12` or `1a2b3c4d`), no technical word (`charge`, `fixture`, `test`...).
+
+`posts.title` is unique across the whole table (`UQ_posts_title` in ms-post). Opening and closing posts are titled `<lead> : <action> à <place>, <day>` (`src/templates/post-titles.ts`): uniqueness comes from the date, then the time and another lead, tried in turn when the gateway answers 409. The ramp gives each `load.NNNN` account its own title: it has at most one live post, deleted after 60 s.
 
 ## Relationships, background activity and scaling up
 
@@ -186,7 +206,7 @@ LOAD_MODE=app LOAD_STEPS="10" LOAD_STEP_SECONDS=60 yarn load
 LOAD_MODE=app LOAD_MIX="ranking-feed:3,likes-summary:2,me:1" yarn load   # subset of the app routes
 ```
 
-**Write pool and cleanup.** Ramp writes only come from `load.NNNN@simulator.volontariapp.test` accounts (a third pool, with pseudos distinct from the main and local pools) and only target pool objects: fixture events in DRAFT (prefix `[charge] `, never published, so absent from the ranking and from real users' lists) and the other load accounts.
+**Write pool and cleanup.** Ramp writes only come from `load.NNNN@simulator.volontariapp.test` accounts (a third pool, with pseudos distinct from the main and local pools) and only target pool objects: fixture events in DRAFT (titled like association meetings, `fixtureEventTitle`; those still carrying the old `[charge] ` prefix are recognised too; never published, so absent from the ranking and from real users' lists) and the other load accounts.
 
 ```bash
 yarn load:setup                  # creates missing accounts and LOAD_FIXTURE_EVENTS DRAFT events (once)

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fetchWithTokenRetry, type TokenRefresher } from '../auth/token-retry.js';
+import { postIssues } from '../templates/post-conformity.js';
 import { EventState, EventType } from '@volontariapp/contracts';
 
 export interface UserAuthCredentials {
@@ -455,31 +456,47 @@ export class ApiClient {
     return res.data?.attendees ?? [];
   }
 
+  /**
+   * Cree un post en essayant les titres dans l'ordre : un 409 (titre deja pris, contrainte
+   * `UQ_posts_title`) passe au suivant. Un titre non conforme n'est jamais envoye.
+   */
   async createPost(
     token: string,
     payload: {
-      title: string;
+      titles: readonly string[];
       content: string;
       eventId?: string;
       fileIds?: string[];
     },
   ): Promise<string | undefined> {
-    const res = await this.request<{ id: string; post?: { id: string } }>(
-      '/posts',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          title: payload.title,
-          content: payload.content,
-          eventId: payload.eventId,
-          fileIds: payload.fileIds ?? [],
-          idempotencyKey: randomUUID(),
-        }),
-      },
-      token,
-    );
-
-    return res.data?.id ?? res.data?.post?.id;
+    for (const title of payload.titles) {
+      const issues = postIssues({ title, content: payload.content });
+      if (issues.length > 0) {
+        console.error(`[ApiClient] Post non conforme refuse avant envoi "${title}" : ${issues.join(' ; ')}`);
+        continue;
+      }
+      const res = await this.request<{ id: string; post?: { id: string } }>(
+        '/posts',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title,
+            content: payload.content.trim(),
+            eventId: payload.eventId,
+            fileIds: payload.fileIds ?? [],
+            idempotencyKey: randomUUID(),
+          }),
+        },
+        token,
+        true,
+      );
+      if (res.ok) return res.data?.id ?? res.data?.post?.id;
+      if (res.status === 409) continue;
+      console.warn(`[ApiClient] POST /posts returned ${res.status}: ${res.error ?? ''}`);
+      return undefined;
+    }
+    console.warn(`[ApiClient] Aucun titre disponible parmi ${payload.titles.length} candidats : post abandonne.`);
+    return undefined;
   }
 
   async likePost(token: string, postId: string, silent = false): Promise<boolean> {

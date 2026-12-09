@@ -3,6 +3,8 @@ import type { UserAuthCredentials } from '../../clients/api-client.js';
 import type { LoadResponse } from '../load-http.js';
 import type { LoadTarget } from '../load-request.js';
 import type { AppWriteRoute } from './app-profile.js';
+import { assertConformPost } from '../../templates/post-conformity.js';
+import { LOAD_POST_CONTENT, LOAD_POST_TITLE_CAPACITY, loadPostTitle } from '../../templates/post-titles.js';
 
 /** Ecritures executables. Position et creation d'event restent exclues (decision du 2026-11-09). */
 export const EXECUTABLE_WRITES = [
@@ -102,9 +104,15 @@ export class WritePlanner {
   private readonly pending = new Set<string>();
   private readonly ops = new Map<LoadTarget, Op>();
   private readonly nowMs: () => number;
+  /** Rang de chaque compte load : donne a son post un titre propre, donc unique. */
+  private readonly actorIndex = new Map<string, number>();
 
   constructor(private readonly options: WritePlannerOptions) {
     if (options.loadActors.length < 2) throw new Error('Pool de charge insuffisant : 2 comptes au moins');
+    if (options.loadActors.length > LOAD_POST_TITLE_CAPACITY) {
+      throw new Error(`Pool de charge trop grand : ${LOAD_POST_TITLE_CAPACITY} comptes au plus (titres de post)`);
+    }
+    options.loadActors.forEach((actor, index) => this.actorIndex.set(actor.id, index));
     if (options.fixtureEvents.length === 0) throw new Error('Aucun event de fixture : lancer yarn load:setup');
     this.nowMs = options.nowMs ?? (() => Date.now());
   }
@@ -276,6 +284,8 @@ export class WritePlanner {
         );
       }
       if (own) continue;
+      const title = loadPostTitle(this.actorIndex.get(actor.id) ?? 0);
+      assertConformPost({ title, content: LOAD_POST_CONTENT });
       return this.track(
         {
           route: 'post-cycle',
@@ -284,8 +294,8 @@ export class WritePlanner {
           token: actor.accessToken,
           harvest: true,
           body: {
-            title: `Petit retour d'action ${randomUUID().slice(0, 8)}`,
-            content: 'Belle matinee avec l equipe, merci a toutes et tous.',
+            title,
+            content: LOAD_POST_CONTENT,
             fileIds: [],
             idempotencyKey: randomUUID(),
           },

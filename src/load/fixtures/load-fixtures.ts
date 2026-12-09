@@ -1,5 +1,6 @@
 import type { ApiClient, UserAuthCredentials } from '../../clients/api-client.js';
 import { PARIS_DISTRICTS } from '../../geo/paris-districts.js';
+import { fixtureEventTitle, isFixtureEventTitle } from '../../templates/post-titles.js';
 
 export type FixtureApi = Pick<
   ApiClient,
@@ -16,8 +17,17 @@ export type FixtureApi = Pick<
   | 'deletePost'
 >;
 
-/** Prefixe des events de fixture : c'est lui qui les distingue de tout autre event du compte. */
-export const LOAD_EVENT_TITLE_PREFIX = '[charge] ';
+/**
+ * Ancien prefixe des events de fixture. Plus aucun event n'est cree avec, mais ceux qui le portent
+ * encore restent reconnus (reutilises par setup, supprimes par cleanup --purge).
+ */
+export const LEGACY_LOAD_EVENT_TITLE_PREFIX = '[charge] ';
+
+/** Vrai si l'event cree par l'organisateur du pool est un brouillon de rampe (titre actuel ou ancien). */
+export function isLoadFixtureTitle(title: string | undefined): boolean {
+  if (title === undefined) return false;
+  return title.startsWith(LEGACY_LOAD_EVENT_TITLE_PREFIX) || isFixtureEventTitle(title);
+}
 
 export interface FixtureOptions {
   /** Events de fixture a garantir (crees une fois, reutilises d'un essai a l'autre). */
@@ -103,7 +113,7 @@ export class LoadFixtures {
     const created = await this.api.listMySocialEventIds(token, 'created');
     if (!created) throw new Error('Lecture des events du pool impossible');
     const titles = await Promise.all(created.map((id) => this.api.getEventTitle(token, id)));
-    return created.filter((_, i) => titles[i]?.startsWith(LOAD_EVENT_TITLE_PREFIX) === true);
+    return created.filter((_, i) => isLoadFixtureTitle(titles[i]));
   }
 
   /** Garantit `eventCount` events de fixture prets (noeud social cree). Retourne leurs identifiants. */
@@ -117,8 +127,8 @@ export class LoadFixtures {
       const venue = PARIS_DISTRICTS[index % PARIS_DISTRICTS.length];
       const startAt = now() + 60 * DAY_MS;
       const id = await this.api.createEvent(this.organizer.accessToken, {
-        title: `${LOAD_EVENT_TITLE_PREFIX}fixture ${index + 1}`,
-        description: 'Event de test de charge, jamais publie. Ne pas modifier.',
+        title: fixtureEventTitle(index),
+        description: 'Brouillon reserve a la rampe du simulateur, jamais publie. Ne pas modifier.',
         startAt: new Date(startAt).toISOString(),
         endAt: new Date(startAt + 2 * 60 * 60 * 1000).toISOString(),
         localisationName: venue.address,

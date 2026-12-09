@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import { loadEmailForIndex, loadIdentityOptions, reservedLocalPseudos, reservedMainPseudos } from '../src/actors/actor-identity.js';
 import { buildActorIdentities } from '../src/actors/actor-identity.js';
 import { ActorPool } from '../src/actors/actor-pool.js';
-import { LOAD_EVENT_TITLE_PREFIX, LoadFixtures } from '../src/load/fixtures/load-fixtures.js';
+import { LEGACY_LOAD_EVENT_TITLE_PREFIX, LoadFixtures } from '../src/load/fixtures/load-fixtures.js';
+import { titleIssues } from '../src/templates/post-conformity.js';
+import { isFixtureEventTitle } from '../src/templates/post-titles.js';
 import { buildActors } from './factories/actor.factory.js';
 import { createFixtureApiMock } from './mocks/fixture-api.mock.js';
 import { createPoolApiMock } from './mocks/pool-api.mock.js';
@@ -32,6 +34,25 @@ describe('pool load.NNNN', () => {
 });
 
 describe('LoadFixtures.ensureEvents', () => {
+  it('reconnait et reutilise les anciens events au prefixe [charge] sans en creer de nouveaux', async () => {
+    const { api } = createFixtureApiMock();
+    const actors = buildActors(3);
+    const legacy = await api.createEvent(actors[0].accessToken, {
+      title: `${LEGACY_LOAD_EVENT_TITLE_PREFIX}fixture 1`,
+      description: 'ancien',
+      startAt: new Date().toISOString(),
+      endAt: new Date().toISOString(),
+      localisationName: 'Paris',
+      type: 'EVENT_TYPE_SOCIAL',
+      maxParticipants: 10,
+    });
+    const fixtures = new LoadFixtures(api, actors);
+    const ids = await fixtures.ensureEvents({ eventCount: 2, sleep: noSleep, pollMs: 1 });
+    assert.equal(ids[0], legacy);
+    assert.equal(ids.length, 2);
+    assert.ok(isFixtureEventTitle(api.createEvent.mock.calls[1].arguments[1].title));
+  });
+
   it('cree les events manquants, attend leur noeud social, puis les reutilise', async () => {
     const { api } = createFixtureApiMock({ nodeDelayPolls: 2 });
     const fixtures = new LoadFixtures(api, buildActors(3));
@@ -39,7 +60,8 @@ describe('LoadFixtures.ensureEvents', () => {
     assert.equal(first.length, 3);
     assert.equal(api.createEvent.mock.callCount(), 3);
     for (const call of api.createEvent.mock.calls) {
-      assert.ok(call.arguments[1].title.startsWith(LOAD_EVENT_TITLE_PREFIX));
+      assert.ok(isFixtureEventTitle(call.arguments[1].title));
+      assert.deepEqual(titleIssues(call.arguments[1].title), []);
       assert.equal(call.arguments[1].coverFileId, undefined);
     }
 
